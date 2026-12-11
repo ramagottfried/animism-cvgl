@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "io/MapOSC.hpp"
 
@@ -23,7 +24,7 @@ struct PixStats
 struct AnalysisData
 {
 
-  double halfW, halfH;
+  double halfW = 0, halfH = 0;
 
   size_t ncontours = 0;
   std::vector<cv::Mat> contours;
@@ -198,4 +199,13 @@ struct CvTexSet
 {
   std::chrono::system_clock::time_point time{}; // the frame's; read by GL's new-set check
   CvTexMap textures;
+};
+
+// One image per-contour pixel stats are measured over, under the name Lua and OSC read it by. A CV
+// processor makes it and ContourSet::measureStats reads it.
+struct StatLayer
+{
+  std::string name;
+  cv::UMat image; // one channel, 8U, 8S or 32F, the size of the image the contours are found in
+  cv::UMat mask;  // 8U, the same size: only pixels where it is not 0 count; empty = all count
 };

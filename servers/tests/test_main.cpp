@@ -4516,45 +4516,43 @@ static bool test_cv_textures()
 // --- CV focus: contrast-normalized Tenengrad per contour (no window) ---
 namespace
 {
-class FocusTestProcessor : public ICVProcessor
+// A ContourSet with a pool of its own, driven the way CVPipeline drives one.
+struct ContourTestSet
 {
-public:
-  void process(const cv::UMat &, cv::UMat &output) override { output = cv::UMat(); }
-  std::string getName() const override { return "FocusTest"; }
-  std::vector<Parameter> getParameters() override { return {}; }
+  ThreadPool pool{2};
+  ContourSet set{pool};
 
-  std::vector<std::string> layerNames(const cv::Mat &bgr, int mode)
+  void setParam(const char *address, float v)
   {
-    cv::UMat src = bgr.getUMat(cv::ACCESS_READ);
-    std::vector<cv::UMat> layers;
-    std::vector<std::string> names;
-    cv::UMat gray;
-    cv::cvtColor(src, gray, cv::COLOR_BGR2GRAY);
-    computeFeatureLayers(src, gray, mode, layers, names); // names only: no conversion needed
-    return names;
+    for (auto &p : set.getParameters())
+      if (p.address == address)
+      {
+        OSCAtomVector av;
+        av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    assert(false);
   }
+
   // The pipeline path: analyzeContours -> stats -> measureShapes -> track.
-  AnalysisData run(const cv::Mat &bgr, const cv::Mat &mask, int mode)
+  AnalysisData run(const cv::Mat &bgr, const cv::Mat &mask, int mode, uint64_t restarts = 0)
   {
-    AnalysisData d = analyzeContours(mask.getUMat(cv::ACCESS_READ), 0.001f, 1.0f, false);
-    colorStats(bgr.getUMat(cv::ACCESS_READ), mode)(d);
-    measureShapes(d);
-    track(d);
+    AnalysisData d = set.analyzeContours(mask.getUMat(cv::ACCESS_READ));
+    ContourSet::measureStats(d, ICVProcessor::colorLayers(bgr.getUMat(cv::ACCESS_READ), mode));
+    d.n_tracking_restarts = restarts;
+    set.measureShapes(d);
+    set.track(d);
     return d;
   }
 
-  // measureStats with a mask, on contours found in `contours_from`.
-  AnalysisData measure(const cv::Mat &contours_from, const std::vector<cv::UMat> &layers,
-                       const std::vector<std::string> &names, const cv::Mat &mask,
-                       const std::vector<bool> &masked)
+  // measureStats over `layers`, on contours found in `contours_from`.
+  AnalysisData measure(const cv::Mat &contours_from, const std::vector<StatLayer> &layers)
   {
-    AnalysisData d = analyzeContours(contours_from.getUMat(cv::ACCESS_READ), 0.001f, 1.0f, true);
-    measureStats(d, layers, names, mask.getUMat(cv::ACCESS_READ), masked);
+    AnalysisData d = set.analyzeContours(contours_from.getUMat(cv::ACCESS_READ));
+    ContourSet::measureStats(d, layers);
     return d;
   }
-
-protected:
-  AnalysisInput analysisInput() override { return {}; }
 };
 } // namespace
 
@@ -4570,7 +4568,8 @@ static bool test_cv_masked_stats()
     if (!pass)
       ok = false;
   };
-  FocusTestProcessor proc;
+  ContourTestSet proc;
+  proc.setParam("/cv/parents_only", 1); // the ring's hole is a second contour
   const int N = 200;
   cv::Mat ring = cv::Mat::zeros(N, N, CV_8UC1);
   cv::rectangle(ring, cv::Point(40, 40), cv::Point(160, 160), cv::Scalar(255), cv::FILLED);
@@ -4579,9 +4578,10 @@ static bool test_cv_masked_stats()
   // "flow": -0.5 (leftward) on the ring, 0 inside. A second, identical layer left unmasked.
   cv::Mat flow = cv::Mat::zeros(N, N, CV_32F);
   flow.setTo(-0.5f, ring);
-  std::vector<cv::UMat> layers{flow.getUMat(cv::ACCESS_READ), flow.getUMat(cv::ACCESS_READ)};
-  std::vector<std::string> names{"masked", "whole"};
-  AnalysisData d = proc.measure(ring, layers, names, ring, {true, false});
+  cv::UMat flow_u = flow.getUMat(cv::ACCESS_READ);
+  std::vector<StatLayer> layers{{"masked", flow_u, ring.getUMat(cv::ACCESS_READ)},
+                                {"whole", flow_u, {}}};
+  AnalysisData d = proc.measure(ring, layers);
 
   report("1 one contour", d.ncontours == 1, std::to_string(d.ncontours));
   if (d.ncontours != 1)
@@ -4595,10 +4595,39 @@ static bool test_cv_masked_stats()
          "mean " + std::to_string(w.mean));
 
   // A contour with no masked pixel: its masked stats are 0, not NaN.
-  AnalysisData e = proc.measure(ring, layers, names, cv::Mat::zeros(N, N, CV_8UC1), {true, false});
+  cv::Mat none = cv::Mat::zeros(N, N, CV_8UC1);
+  layers[0].mask = none.getUMat(cv::ACCESS_READ);
+  AnalysisData e = proc.measure(ring, layers);
   const PixStats &z = e.pix_channel_stats[0][0];
   report("5 empty mask reads 0", z.count == 0 && z.mean == 0 && z.max == 0 && z.min == 0,
          "count " + std::to_string(z.count) + ", mean " + std::to_string(z.mean));
+
+  // Each layer averages over its own mask: the ring's flow over the ring, the hole's over the hole.
+  cv::Mat hole = cv::Mat::zeros(N, N, CV_8UC1);
+  cv::rectangle(hole, cv::Point(60, 60), cv::Point(140, 140), cv::Scalar(255), cv::FILLED);
+  std::vector<StatLayer> two{{"on_ring", flow_u, ring.getUMat(cv::ACCESS_READ)},
+                             {"in_hole", flow_u, hole.getUMat(cv::ACCESS_READ)}};
+  AnalysisData f = proc.measure(ring, two);
+  const bool two_ok = f.ncontours == 1 && f.pix_channel_stats[0].size() == 2;
+  const PixStats &on = two_ok ? f.pix_channel_stats[0][0] : z, &in = two_ok ? f.pix_channel_stats[0][1] : z;
+  report("6 two layers, two masks", two_ok && std::abs(on.mean + 0.5) < 1e-6 && in.count > 0 &&
+                                        std::abs(in.mean) < 1e-9,
+         "ring mean " + std::to_string(on.mean) + " (" + std::to_string(on.count) +
+             "), hole mean " + std::to_string(in.mean) + " (" + std::to_string(in.count) + ")");
+
+  // A layer, then a mask, at half size: no pixel stats, names still set, and no crash.
+  cv::Mat half_flow, half_mask;
+  cv::resize(flow, half_flow, cv::Size(N / 2, N / 2));
+  cv::resize(ring, half_mask, cv::Size(N / 2, N / 2));
+  std::vector<StatLayer> small_layer{{"whole", half_flow.getUMat(cv::ACCESS_READ), {}}};
+  AnalysisData g = proc.measure(ring, small_layer);
+  report("7a a layer at half size: no stats", g.ncontours == 1 && g.pix_channel_stats[0].empty() &&
+                                                  g.layer_names.size() == 1,
+         "stats " + std::to_string(g.pix_channel_stats.empty() ? -1 : (int)g.pix_channel_stats[0].size()));
+  std::vector<StatLayer> small_mask{{"whole", flow_u, half_mask.getUMat(cv::ACCESS_READ)}};
+  AnalysisData h = proc.measure(ring, small_mask);
+  report("7b a mask at half size: no stats", h.ncontours == 1 && h.pix_channel_stats[0].empty(),
+         "stats " + std::to_string(h.pix_channel_stats.empty() ? -1 : (int)h.pix_channel_stats[0].size()));
   return ok;
 }
 
@@ -4618,7 +4647,6 @@ static bool test_cv_tracker_recycled_id()
   };
   auto has = [](const std::vector<int> &v, int x)
   { return std::find(v.begin(), v.end(), x) != v.end(); };
-  ThreadPool pool(2);
   const int N = 200; // track radius 0.2 of the frame = 40 px
   const cv::Mat bgr(N, N, CV_8UC3, cv::Scalar(128, 128, 128));
   auto blobAt = [&](int x0)
@@ -4629,8 +4657,7 @@ static bool test_cv_tracker_recycled_id()
   };
 
   {
-    FocusTestProcessor proc;
-    proc.setThreadPools(&pool);
+    ContourTestSet proc;
     AnalysisData a = proc.run(bgr, blobAt(10), 0);  // left
     AnalysisData b = proc.run(bgr, blobAt(160), 0); // only right, 150 px away
     if (a.ncontours != 1 || b.ncontours != 1)
@@ -4654,8 +4681,7 @@ static bool test_cv_tracker_recycled_id()
                std::to_string(b.centroid_x(0)));
   }
   {
-    FocusTestProcessor proc;
-    proc.setThreadPools(&pool);
+    ContourTestSet proc;
     AnalysisData a = proc.run(bgr, blobAt(10), 0);
     AnalysisData b = proc.run(bgr, blobAt(20), 0); // 10 px: the same contour
     if (a.ncontours != 1 || b.ncontours != 1)
@@ -4670,6 +4696,28 @@ static bool test_cv_tracker_recycled_id()
     report("7 and has a delta and its first frame's start",
            b.delta_centroid_x(0) != 0 && b.start_centroid_x(0) == a.centroid_x(0),
            "delta_x " + std::to_string(b.delta_centroid_x(0)));
+  }
+  {
+    // One blob in three frames, stamped with restart counts 1, 1, 2: note-on, sustain, then a restart
+    // empties the history, so note-on again with no note-off and no sustain.
+    ContourTestSet proc;
+    AnalysisData a = proc.run(bgr, blobAt(10), 0, 1);
+    AnalysisData b = proc.run(bgr, blobAt(14), 0, 1);
+    AnalysisData c = proc.run(bgr, blobAt(18), 0, 2);
+    if (a.ncontours != 1 || b.ncontours != 1 || c.ncontours != 1)
+    {
+      report("8 one contour per frame", false,
+             std::to_string(a.ncontours) + ", " + std::to_string(b.ncontours) + ", " +
+                 std::to_string(c.ncontours));
+      return false;
+    }
+    report("8 a restart stamp starts afresh",
+           has(a.noteOn_idx, 0) && has(b.sustain_idx, 0) && b.noteOn_idx.empty() &&
+               has(c.noteOn_idx, 0) && c.noteOff_prev_idx.empty() && c.sustain_idx.empty() &&
+               c.delta_centroid_x(0) == 0,
+           "c: on " + std::to_string(c.noteOn_idx.size()) + ", off " +
+               std::to_string(c.noteOff_prev_idx.size()) + ", sustain " +
+               std::to_string(c.sustain_idx.size()));
   }
   return ok;
 }
@@ -5124,12 +5172,14 @@ static bool test_cv_flow_layers()
     for (int y = 0; y < H; y++)
       for (int x = 0; x < W; x++)
         f.at<cv::Vec2f>(y, x) = fn(x - cx, y - cy);
-    std::vector<cv::UMat> layers;
+    std::vector<StatLayer> layers = ProcessorDenseFlow::computeFlowLayers(f.getUMat(cv::ACCESS_READ));
     std::vector<std::string> names;
-    ProcessorDenseFlow::computeFlowLayers(f.getUMat(cv::ACCESS_READ), layers, names);
     std::vector<float> v;
     for (auto &l : layers)
-      v.push_back(l.getMat(cv::ACCESS_READ).at<float>(H / 2, W / 2));
+    {
+      names.push_back(l.name);
+      v.push_back(l.image.getMat(cv::ACCESS_READ).at<float>(H / 2, W / 2));
+    }
     return std::make_pair(names, v);
   };
   auto str = [](const std::vector<float> &v)
@@ -5179,9 +5229,7 @@ static bool test_cv_focus()
     if (!pass)
       ok = false;
   };
-  ThreadPool pool(2);
-  FocusTestProcessor proc;
-  proc.setThreadPools(&pool);
+  ContourTestSet proc;
 
   const int N = 200;
   cv::Mat mask = cv::Mat::zeros(N, N, CV_8UC1);
@@ -5207,7 +5255,9 @@ static bool test_cv_focus()
 
   {
     cv::Mat img = checker(64, 192);
-    auto names = proc.layerNames(img, 0);
+    std::vector<std::string> names;
+    for (auto &l : ICVProcessor::colorLayers(img.getUMat(cv::ACCESS_READ), 0))
+      names.push_back(l.name);
     const std::vector<std::string> want{"b", "g", "r", "edge_strength", "intensity"};
     std::string got;
     for (auto &n : names)
@@ -5244,6 +5294,196 @@ static bool test_cv_focus()
     const double f = focusOf(sharp, 1, "6 setup");
     report("6 HLS matches BGR", std::abs(f - fSharp) < 1e-6,
            "mode1 " + std::to_string(f) + " mode0 " + std::to_string(fSharp));
+  }
+  return ok;
+}
+
+// The pixel stats the real pipeline measures: Canny's and SEEDS's layers, through
+// CVPipeline::processFrame.
+static bool test_cv_stats_layers()
+{
+  std::cout << "\n--- Testing CV stats layers: Canny and SEEDS through the pipeline ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto join = [](const std::vector<std::string> &v)
+  {
+    std::string out;
+    for (auto &n : v)
+      out += n + " ";
+    return out;
+  };
+
+  // Declared before the pipeline, so they outlive its threads.
+  std::mutex mu;
+  std::condition_variable cvar;
+  std::vector<AnalysisData> results;
+  CVPipeline eng;
+  eng.setMappingCallback(
+      [&](AnalysisData d)
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        results.push_back(std::move(d));
+        cvar.notify_all();
+      });
+  auto setParam = [](std::vector<Parameter> params, const char *address, float v)
+  {
+    for (auto &p : params)
+      if (p.address == address)
+      {
+        OSCAtomVector av;
+        av.appendValue(v);
+        p.set(av);
+        return;
+      }
+    assert(false);
+  };
+  auto choose = [&](const std::string &key)
+  {
+    for (auto &p : eng.getStrategyParams())
+      if (p.address == "/cv/use/preprocess")
+      {
+        OSCAtomVector av;
+        av.appendValue(key);
+        p.set(av);
+        return;
+      }
+    assert(false);
+  };
+  auto processorParams = [&](const std::string &key)
+  {
+    const auto &keys = eng.getProcessorKeys();
+    for (size_t i = 0; i < keys.size(); ++i)
+      if (keys[i] == key)
+        return eng.getProcessors()[i]->getParameters();
+    assert(false);
+    return std::vector<Parameter>{};
+  };
+  // One frame, then its result (5 s bound); false if none came.
+  AnalysisData got;
+  auto step = [&](const cv::Mat &bgr) -> bool
+  {
+    size_t before;
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      before = results.size();
+    }
+    if (!eng.processFrame(bgr.getUMat(cv::ACCESS_READ).clone(), 0, std::chrono::system_clock::now(),
+                          true))
+      return false;
+    std::unique_lock<std::mutex> lk(mu);
+    if (!cvar.wait_for(lk, std::chrono::seconds(5), [&] { return results.size() > before; }))
+      return false;
+    got = results.back();
+    return true;
+  };
+
+  {
+    choose("canny");
+    setParam(processorParams("canny"), "/cv/gauss/sigma", 0); // a one-pixel edge stays above /thresh
+    setParam(eng.getParameters(), "/cv/parents_only", 1);
+    cv::Mat frame(200, 200, CV_8UC3, cv::Scalar(0, 0, 0));
+    cv::rectangle(frame, cv::Point(60, 60), cv::Point(140, 140), cv::Scalar(0, 0, 255), cv::FILLED);
+    const bool have = step(frame);
+    const std::vector<std::string> want{"b", "g", "r", "edge_strength", "intensity", "edge"};
+    report("1a canny: layer names", have && got.layer_names == want,
+           have ? join(got.layer_names) : "no result");
+    int big = -1;
+    for (size_t i = 0; have && i < got.ncontours; ++i)
+      if (big < 0 || got.contour_area(i) > got.contour_area(big))
+        big = (int)i;
+    const bool stats = big >= 0 && got.pix_channel_stats[big].size() == want.size();
+    report("1b canny: red rectangle reads red", stats && got.pix_channel_stats[big][2].mean > 150 &&
+                                                   got.pix_channel_stats[big][0].mean < 20,
+           stats ? "r " + std::to_string(got.pix_channel_stats[big][2].mean) + ", b " +
+                       std::to_string(got.pix_channel_stats[big][0].mean)
+                 : "contours " + std::to_string(got.ncontours));
+    report("1c canny: focus above 0", big >= 0 && got.focus(big) > 0,
+           big >= 0 ? std::to_string(got.focus(big)) : "no contour");
+  }
+  {
+    choose("seeds");
+    setParam(eng.getParameters(), "/cv/max_size", 1);
+    cv::Mat frame(200, 200, CV_8UC3, cv::Scalar(200, 200, 200));
+    // In the top-left corner: SEEDS leaves the last row and column unmarked, so a region reaching
+    // them joins the others, and a contour inside another is overwritten by the outer's fill.
+    frame(cv::Rect(0, 0, 120, 120)).setTo(cv::Scalar(40, 40, 40));
+    const bool have = step(frame);
+    const std::vector<std::string> want{"l", "a", "b", "edge_strength", "intensity"};
+    report("2a seeds: layer names", have && got.layer_names == want,
+           have ? join(got.layer_names) : "no result");
+    bool dark = false, light = false;
+    std::string seen;
+    for (size_t i = 0; have && i < got.ncontours; ++i)
+    {
+      if (got.pix_channel_stats[i].size() != want.size())
+        continue;
+      const double m = got.pix_channel_stats[i][4].mean;
+      seen += std::to_string(m) + " ";
+      dark = dark || std::abs(m - 40) < 5;
+      light = light || std::abs(m - 200) < 5;
+    }
+    report("2b seeds: a dark and a light contour by intensity", dark && light,
+           "intensity means " + seen);
+  }
+
+  eng.stop();
+  eng.shutdownWorkers();
+  return ok;
+}
+
+// shutdownWorkers with frames still in analysis: every result that reaches the mapping callback has
+// all its contours measured.
+static bool test_cv_shutdown()
+{
+  std::cout << "\n--- Testing CV shutdown: queued frames finish measured ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto grid = []
+  {
+    cv::Mat m(720, 720, CV_8UC3, cv::Scalar(20, 20, 20));
+    for (int r = 0; r < 10; ++r)
+      for (int c = 0; c < 10; ++c)
+      {
+        const int x = 15 + c * 70, y = 15 + r * 70;
+        cv::rectangle(m, cv::Rect(x, y, 40, 40), cv::Scalar(230, 230, 230), cv::FILLED);
+      }
+    cv::UMat u;
+    m.copyTo(u);
+    return u;
+  };
+
+  for (int trial = 0; trial < 3; ++trial)
+  {
+    std::atomic<int> frames{0}, big_frames{0}, unmeasured{0};
+    {
+      CVPipeline eng;
+      eng.setMappingCallback(
+          [&](AnalysisData d)
+          {
+            ++frames;
+            if (d.ncontours > 50)
+              ++big_frames;
+            for (size_t i = 0; i < d.ncontours; ++i)
+              if (d.contour_area(i) == 0)
+                ++unmeasured;
+          });
+      for (int f = 0; f < 8; ++f)
+        eng.processFrame(grid(), 0, std::chrono::system_clock::now(), true);
+      eng.shutdownWorkers();
+    }
+    report(("trial " + std::to_string(trial)).c_str(), big_frames > 0 && unmeasured == 0,
+           std::to_string(frames) + " frames, " + std::to_string(big_frames) + " with > 50 contours, " +
+               std::to_string(unmeasured) + " contours unmeasured");
   }
   return ok;
 }
@@ -8742,6 +8982,8 @@ int main()
   all_tests_passed &= test_cv_tracking_restarts(); // processor change or reset closes open ids
   all_tests_passed &= test_cv_frame_stamps(); // frame_interval / aspect / frame_time stamps
   all_tests_passed &= test_newest_gate(); // CV tracking stage: one at a time, newest wins
+  all_tests_passed &= test_cv_stats_layers(); // Canny's and SEEDS's layers through the pipeline
+  all_tests_passed &= test_cv_shutdown(); // shutdownWorkers with frames queued: all measured
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

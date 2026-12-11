@@ -1,6 +1,5 @@
 #include "cv/processors/ProcessorSEEDS.hpp"
 #include "params/ParameterHelpers.hpp"
-#include "utils/ThreadPool.hpp"
 #include <iostream>
 
 using namespace cv;
@@ -70,32 +69,10 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     cv::Mat seeds_input;
     cv::cvtColor(lab_enhanced, seeds_input, cv::COLOR_Lab2BGR);
     
-    // --- Determine feature layers for Async Stats Override ---
-    int mode = m_color_mode.load();
-    cv::Mat feat_img;
-    std::vector<std::string> names;
-    if (mode == 0) {
-        feat_img = input_mat;
-        names = {"b", "g", "r", "edge_strength", "intensity"};
-    } else if (mode == 1) {
-        cv::cvtColor(input_mat, feat_img, cv::COLOR_BGR2HLS_FULL);
-        names = {"h", "l", "s", "edge_strength", "intensity"};
-    } else {
-        feat_img = lab_img;
-        names = {"l", "a", "b", "edge_strength", "intensity"};
-    }
-    m_cached_names = names;
-    
     // 3. Calculate Gradients from L-channel (use enhanced for better dark-range edges)
     cv::Mat grad_x, grad_y;
     cv::Sobel(l_enhanced, grad_x, CV_16S, 1, 0, 3);
     cv::Sobel(l_enhanced, grad_y, CV_16S, 0, 1, 3);
-
-    // Focus layers (see ICVProcessor::appendFocusLayers): from the L channel BEFORE CLAHE, since
-    // contrast enhancement would undo focus's normalization by mean intensity.
-    cv::Mat focus_gx, focus_gy;
-    cv::Sobel(l_channel, focus_gx, CV_32F, 1, 0, 3, 1.0 / 8);
-    cv::Sobel(l_channel, focus_gy, CV_32F, 0, 1, 3, 1.0 / 8);
 
     double t1 = (double)cv::getTickCount();
 
@@ -143,7 +120,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     };
     
     std::vector<SpNode> nodes(actual_num_sp);
-    std::vector<SpStats> stats(actual_num_sp);
     std::vector<SeamAccum> seam_flat(actual_num_sp * actual_num_sp);
     
     // Determine stripe count for parallel pixel loop
@@ -155,7 +131,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     
     // Per-stripe accumulators
     std::vector<std::vector<SpNode>> t_nodes(n_stripes, std::vector<SpNode>(actual_num_sp));
-    std::vector<std::vector<SpStats>> t_stats(n_stripes, std::vector<SpStats>(actual_num_sp));
     std::vector<std::vector<SeamAccum>> t_seam(n_stripes, std::vector<SeamAccum>(actual_num_sp * actual_num_sp));
     
     // Parallel pixel loop: one stripe per parallel_for_ chunk
@@ -163,7 +138,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
         for (int stripe = range.start; stripe < range.end; stripe++)
         {
             auto& ln = t_nodes[stripe];
-            auto& ls = t_stats[stripe];
             auto& lseam = t_seam[stripe];
             
             int y_start = stripe * rows_per_stripe;
@@ -173,12 +147,8 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             {
                 const int* label_ptr = labels_mat.ptr<int>(y);
                 const cv::Vec3b* lab_ptr = lab_img.ptr<cv::Vec3b>(y);
-                const cv::Vec3b* feat_ptr = feat_img.ptr<cv::Vec3b>(y);
                 const short* gx_ptr = grad_x.ptr<short>(y);
                 const short* gy_ptr = grad_y.ptr<short>(y);
-                const float* fgx_ptr = focus_gx.ptr<float>(y);
-                const float* fgy_ptr = focus_gy.ptr<float>(y);
-                const uchar* l_ptr = l_channel.ptr<uchar>(y);
                 
                 const int* label_down_ptr = (y < h - 1) ? labels_mat.ptr<int>(y + 1) : nullptr;
                 const cv::Vec3b* lab_down_ptr = (y < h - 1) ? lab_img.ptr<cv::Vec3b>(y + 1) : nullptr;
@@ -207,17 +177,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
                     
                     ln[lbl].bins[bin] += m;
                     ln[lbl].count++;
-                    
-                    const double fgx = fgx_ptr[x], fgy = fgy_ptr[x];
-                    double vals[kStatChannels] = { (double)feat_ptr[x][0], (double)feat_ptr[x][1], (double)feat_ptr[x][2],
-                                                   fgx * fgx + fgy * fgy, (double)l_ptr[x] };
-                    ls[lbl].count += 1;
-                    for(int c=0; c<kStatChannels; c++) {
-                        ls[lbl].sum[c] += vals[c];
-                        ls[lbl].sq_sum[c] += vals[c] * vals[c];
-                        if(vals[c] < ls[lbl].min_val[c]) ls[lbl].min_val[c] = vals[c];
-                        if(vals[c] > ls[lbl].max_val[c]) ls[lbl].max_val[c] = vals[c];
-                    }
                     
                     // Boundary seam: flat array indexed by (min_lbl * N + max_lbl)
                     if (x < w - 1) 
@@ -265,14 +224,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             for(int b=0; b<4; ++b)
                 nodes[i].bins[b] += t_nodes[t][i].bins[b];
             nodes[i].count += t_nodes[t][i].count;
-            
-            stats[i].count += t_stats[t][i].count;
-            for(int c=0; c<kStatChannels; c++) {
-                stats[i].sum[c] += t_stats[t][i].sum[c];
-                stats[i].sq_sum[c] += t_stats[t][i].sq_sum[c];
-                if(t_stats[t][i].min_val[c] < stats[i].min_val[c]) stats[i].min_val[c] = t_stats[t][i].min_val[c];
-                if(t_stats[t][i].max_val[c] > stats[i].max_val[c]) stats[i].max_val[c] = t_stats[t][i].max_val[c];
-            }
         }
         
         // Merge seam (only upper triangle matters)
@@ -473,15 +424,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
             parent[r_u] = r_v;
             comp_size[r_v] += comp_size[r_u];
             internal_diff[r_v] = std::max({internal_diff[r_v], internal_diff[r_u], edge.weight});
-            
-            // Merge Stats
-            stats[r_v].count += stats[r_u].count;
-            for(int c=0; c<kStatChannels; c++) {
-                stats[r_v].sum[c] += stats[r_u].sum[c];
-                stats[r_v].sq_sum[c] += stats[r_u].sq_sum[c];
-                if(stats[r_u].min_val[c] < stats[r_v].min_val[c]) stats[r_v].min_val[c] = stats[r_u].min_val[c];
-                if(stats[r_u].max_val[c] > stats[r_v].max_val[c]) stats[r_v].max_val[c] = stats[r_u].max_val[c];
-            }
         }
     }
     
@@ -490,11 +432,6 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
     {
         parent[i] = find_parent(i);
     }
-    
-    // Save state for async stats override
-    m_cached_stats = std::move(stats);
-    m_cached_parent = parent;
-    m_cached_labels = labels_mat.clone();
     
     double t_rag = (double)cv::getTickCount();
 
@@ -565,48 +502,7 @@ void ProcessorSEEDS::process(const UMat& input, UMat& output)
 ICVProcessor::AnalysisInput ProcessorSEEDS::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
-
-    cv::Mat labels_mat = m_cached_labels;
-    std::vector<SpStats> stats = m_cached_stats;
-    std::vector<int> parent = m_cached_parent;
-    std::vector<std::string> names = m_cached_names;
-
-    return {std::move(m_threshold_output), [this, labels_mat, stats, parent, names](AnalysisData &data) mutable {
-        data.layer_names = names;
-        data.pix_channel_stats.assign(data.ncontours, std::vector<PixStats>(names.size()));
-        
-        for (int i = 0; i < (int)data.ncontours; i++) 
-        {
-            int c_idx = data.contour_idx[i];
-            if (data.contours[c_idx].empty()) continue;
-            
-            cv::Point pt = data.contours[c_idx].at<cv::Point>(0);
-            pt.x = std::clamp(pt.x, 0, labels_mat.cols - 1);
-            pt.y = std::clamp(pt.y, 0, labels_mat.rows - 1);
-            
-            int lbl = labels_mat.at<int>(pt.y, pt.x);
-            if(lbl >= 0 && lbl < (int)parent.size()) 
-            {
-                int p_lbl = parent[lbl];
-                const auto& s = stats[p_lbl];
-                for (size_t c = 0; c < names.size(); c++) 
-                {
-                    auto& ps = data.pix_channel_stats[i][c];
-                    ps.count = s.count;
-                    ps.sum = s.sum[c];
-                    ps.dev_sum = s.sq_sum[c];
-                    ps.min = s.min_val[c];
-                    ps.max = s.max_val[c];
-                    
-                    if (ps.count > 0) 
-                    {
-                        ps.mean = ps.sum / ps.count;
-                        double mean_sq = ps.dev_sum / ps.count;
-                        ps.variance = mean_sq - (ps.mean * ps.mean);
-                        if(ps.variance < 0) ps.variance = 0;
-                    }
-                }
-            }
-        }
-    }};
+    return {std::move(m_threshold_output),
+            [src = std::move(m_color_src), mode = m_color_mode.load()]
+            { return colorLayers(src, mode); }};
 }

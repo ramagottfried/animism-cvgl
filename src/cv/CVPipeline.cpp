@@ -29,9 +29,7 @@ CVPipeline::CVPipeline()
 {
   cv::ocl::setUseOpenCL(true);
 
-  m_thread_pool = std::make_unique<ThreadPool>(4); // Frame-level parallelism
-  m_contour_thread_pool =
-      std::make_unique<ThreadPool>(8); // Contour-level parallelism
+  m_thread_pool = std::make_unique<ThreadPool>(4);
 
   printf("cv optimization %i\n", cv::useOptimized());
 
@@ -49,10 +47,6 @@ CVPipeline::CVPipeline()
   add("graphseg", std::make_unique<ProcessorGraphSeg>());
   add("seeds", std::make_unique<ProcessorSEEDS>());
   add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
-
-  for(auto& p : m_processors) {
-      p->setThreadPools(m_contour_thread_pool.get());
-  }
 
   m_active_processor = m_processors[0].get();
 }
@@ -166,68 +160,46 @@ void CVPipeline::analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc)
     if (proc && input.threshold.empty()) return; // no result for this frame
 
     const uint64_t seq = ++m_frame_seq;
-    const float minsize = m_minsize, maxsize = m_maxsize;
-    const bool parents_only = m_parents_only;
-    m_thread_pool->enqueue([this, proc, input = std::move(input), stamp, seq, minsize, maxsize,
-                            parents_only]() mutable {
+    m_thread_pool->enqueue([this, input = std::move(input), stamp, seq]() mutable {
         if (m_shutting_down) return;
-        // Passthrough (no processor) makes an empty result
-        AnalysisData data =
-            proc ? proc->analyzeContours(input.threshold, minsize, maxsize, parents_only)
-                 : AnalysisData{};
-        if (input.stats) input.stats(data);
+        // Passthrough (no processor) has an empty input, so an empty result
+        AnalysisData data = m_contours.analyzeContours(input.threshold);
+        if (input.layers) ContourSet::measureStats(data, input.layers());
         stampResult(data, stamp);
-        processResult(seq, proc, std::move(data));
+        processResult(seq, std::move(data));
     });
 }
 
 // On the thread that made the result: the geometry callback (for display), then the tracking
 // gate.
-void CVPipeline::processResult(uint64_t seq, ICVProcessor *proc, AnalysisData data)
+void CVPipeline::processResult(uint64_t seq, AnalysisData data)
 {
     if (m_shutting_down) return;
     if (m_geometry_callback) m_geometry_callback(data);
     if (m_shutting_down) return;
-    m_tracking.offer(seq, TrackingItem{proc, std::move(data)});
+    m_tracking.offer(seq, std::move(data));
 }
 
-void CVPipeline::runTracking(TrackingItem &item)
+void CVPipeline::runTracking(AnalysisData &data)
 {
     if (m_shutting_down) return;
-    // m_n_tracking_restarts_applied is touched only here; the gate runs one item at a time. The
-    // first tracked frame after a restart is tracked against empty history: all note-ons, no
-    // note-offs.
-    if (item.proc && item.data.n_tracking_restarts != m_n_tracking_restarts_applied)
-        item.proc->resetTracking();
-    if (item.proc) {
-        item.proc->measureShapes(item.data);
-        item.proc->track(item.data);
-    }
-    m_n_tracking_restarts_applied = item.data.n_tracking_restarts;
-    if (m_mapping_callback) m_mapping_callback(std::move(item.data));
+    m_contours.measureShapes(data);
+    m_contours.track(data);
+    if (m_mapping_callback) m_mapping_callback(std::move(data));
 }
 
 
 std::vector<Parameter> CVPipeline::getParameters()
 {
-    return {
-        param::Float("/cv/track_radius", "Tracking search radius (normalized 0-1)",
-            [this]() { return (float)m_track_radius; },
-            [this](float val) {
-                m_track_radius = val;
-                for(auto& p : m_processors) p->setTrackRadius(val);
-            },
-            0.0f, 1.0f),
-        param::Float("/cv/min_size", "Minimum contour size", m_minsize, 0.0f, 1.0f),
-        param::Float("/cv/max_size", "Maximum contour size", m_maxsize, 0.0f, 1.0f),
-        param::Bool("/cv/parents_only", "Only track parent contours", m_parents_only),
+    std::vector<Parameter> params = m_contours.getParameters();
+    params.push_back(
         param::Trigger("/cv/track/reset",
             "Restart tracking from the next frame tracked; open contours get note-offs.",
             [this]() {
                 std::lock_guard<std::mutex> lock(m_select_lock);
                 ++m_n_tracking_restarts;
-            }),
-    };
+            }));
+    return params;
 }
 
 void CVPipeline::stop() {
@@ -292,22 +264,8 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
 
 void CVPipeline::shutdownWorkers()
 {
-  // Nullify the contour pool in processors so they don't use a dangling pointer to it while we
-  // are destroying it. Without it, measureShapes measures nothing.
-  for (auto &p : m_processors)
-  {
-    if (p)
-      p->setThreadPools(nullptr);
-  }
-
-  if (m_thread_pool)
-  {
-    m_thread_pool.reset(); // Destructor joins threads
-  }
-  if (m_contour_thread_pool)
-  {
-    m_contour_thread_pool.reset();
-  }
+  // The destructor joins the analysis threads. The contour pool is idle by then.
+  m_thread_pool.reset();
 }
 
 bool CVPipeline::swapFrameBuffers()

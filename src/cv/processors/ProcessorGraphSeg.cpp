@@ -1,6 +1,5 @@
 #include "cv/processors/ProcessorGraphSeg.hpp"
 #include "params/ParameterHelpers.hpp"
-#include "utils/ThreadPool.hpp"
 #include <opencv2/photo.hpp>
 #include <iostream>
 
@@ -153,5 +152,7 @@ void ProcessorGraphSeg::process(const UMat& input, UMat& output) {
 ICVProcessor::AnalysisInput ProcessorGraphSeg::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
-    return {std::move(m_threshold_output), colorStats(std::move(m_color_src), m_color_mode.load())};
+    return {std::move(m_threshold_output),
+            [src = std::move(m_color_src), mode = m_color_mode.load()]
+            { return colorLayers(src, mode); }};
 }

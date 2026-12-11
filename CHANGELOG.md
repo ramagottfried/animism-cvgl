@@ -6,6 +6,29 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — Canny's and SEEDS's pixel stats; a processor only makes images
+
+**Canny.** Its stat layers are now `b g r edge_strength intensity edge`. They were `r g b edge`,
+which had red and blue swapped (frames are BGR), and `focus(i)` was always 0 because the two focus
+layers were missing. A cue reading Canny's layers by index moves: blue is 1 and red is 3.
+
+**SEEDS.** Each contour's stats are measured over the contour's pixels, like every other
+processor's. They were the merged superpixel's own, accumulated while segmenting. The layers keep
+their names and order; the numbers shift a little (the one-pixel boundary no longer counts, and
+`edge_strength` and `intensity` come from gray, not from Lab's L).
+
+**Engine.** `ICVProcessor` now only makes images: `analysisInput()` returns the image contours are
+found in and a function that makes the named layers (`StatLayer`) their stats are measured over.
+`ContourSet` (`src/cv/ContourSet.hpp`, owned by `CVPipeline`) finds, measures and tracks the
+contours, and owns `/cv/track_radius`, `/cv/min_size`, `/cv/max_size` and `/cv/parents_only` (same
+addresses). A layer has its own mask, and a layer or mask of the wrong size prints an error and
+leaves the frame without pixel stats rather than reading out of bounds. Tracking history lives in
+one place and empties itself when a frame's tracking restart count differs.
+
+**Shutdown.** `CVPipeline::shutdownWorkers()` no longer nulls a pool pointer the analysis threads
+may be reading: the analysis pool is the last member and is joined first, so frames still queued
+finish measured.
+
 ## 2026-12-10 (d) — A target's name in `/gl/chain` starts with `_`
 
 **Breaking.** The names you make up in `/gl/chain` (the targets, which things draw into) now start

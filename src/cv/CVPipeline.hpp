@@ -11,6 +11,7 @@
 #include <opencv2/core.hpp>
 
 #include "cv/AnalysisData.hpp"
+#include "cv/ContourSet.hpp"
 #include "utils/ThreadPool.hpp"
 #include "utils/NewestGate.hpp"
 #include "params/IControllable.hpp"
@@ -77,8 +78,8 @@ public:
   bool processFrame(cv::UMat frame, int camera_id, std::chrono::system_clock::time_point timestamp,
                    bool analyze);
 
-  // Stops and joins the analysis threads. Call after the cameras have stopped and before anything
-  // the result callbacks touch is destroyed.
+  // Stops and joins the analysis threads; frames still queued run to the end first. Call after the
+  // cameras have stopped and before anything the result callbacks touch is destroyed.
   void shutdownWorkers();
 
   std::atomic<float> &resizeFactor() { return m_resize; }
@@ -131,10 +132,10 @@ protected:
 
   // On the thread that made the result: the geometry callback (for display), then the tracking
   // gate.
-  void processResult(uint64_t seq, ICVProcessor *proc, AnalysisData data);
+  void processResult(uint64_t seq, AnalysisData data);
 
   // Processor Integration
-  // Every available strategy; declared before the thread pools so the pools' threads die first.
+  // Every available strategy.
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
   std::vector<std::string> m_processor_keys; // parallel to m_processors
   // Written by /cv/use/preprocess on whichever thread sets it; read by the camera thread and the
@@ -148,27 +149,20 @@ protected:
   // Lock order: m_process_lock -> m_select_lock; nothing takes m_process_lock while holding this.
   std::mutex m_select_lock;
   // Tracking restart count: bumped by a real processor change and by /cv/track/reset. Guarded by
-  // m_select_lock. A frame tracked after a restart starts from empty history (runTracking).
+  // m_select_lock. A frame tracked after a restart starts from empty history (ContourSet::track).
   uint64_t m_n_tracking_restarts = 1;
   void selectProcessor(int index, ICVProcessor* proc);
 
-  // One analysis awaiting tracking and the cue's frame tick; `proc` is null in passthrough.
-  struct TrackingItem
-  {
-    ICVProcessor *proc;
-    AnalysisData data;
-  };
-  // Analyses finish in any order; this runs tracking + the mapping callback one at a time, in
-  // frame order, newest wins. Declared before m_thread_pool so it outlives the pool's threads.
-  void runTracking(TrackingItem &item);
-  NewestGate<TrackingItem> m_tracking{[this](TrackingItem &item) { runTracking(item); }};
-  // The tracking restart count of the last item runTracking ran (passthrough included); touched
-  // only in runTracking, which the gate runs one item at a time.
-  uint64_t m_n_tracking_restarts_applied = 0;
-  std::atomic<uint64_t> m_frame_seq{0}; // stamped in analyzeFrame, under m_process_lock
+  // Per-contour work (ContourSet::measureShapes).
+  ThreadPool m_contour_thread_pool{8};
+  // The active processor's contours: finds, measures and tracks them. Its parameters are /cv/*.
+  ContourSet m_contours{m_contour_thread_pool};
 
-  std::unique_ptr<ThreadPool> m_thread_pool;
-  std::unique_ptr<ThreadPool> m_contour_thread_pool; // Dedicated pool for per-contour work
+  // Analyses finish in any order; this runs tracking + the mapping callback one at a time, in
+  // frame order, newest wins.
+  void runTracking(AnalysisData &data);
+  NewestGate<AnalysisData> m_tracking{[this](AnalysisData &data) { runTracking(data); }};
+  std::atomic<uint64_t> m_frame_seq{0}; // stamped in analyzeFrame, under m_process_lock
 
   std::mutex m_frame_lock;
   std::atomic<bool> m_frame_ready_to_swap{false};
@@ -176,14 +170,7 @@ protected:
 
   std::atomic<float> m_resize{1}; 
 
-  // Object tracking params
-  std::atomic<float> m_minsize{0.00};
-  std::atomic<float> m_maxsize{0.59};
-  std::atomic<bool> m_parents_only{0};
-  std::atomic<double> m_track_radius{0.2};
-
   // Mode Selection
-  int m_color_mode = 2; 
   // Index into m_processors, -1 = "none" (passthrough). Stored under m_select_lock with
   // m_active_processor, so two selections at once leave both naming the same processor.
   std::atomic<int> m_use_preprocess{0};
@@ -211,4 +198,8 @@ private:
   std::function<void(AnalysisData &)> m_geometry_callback;
   std::function<void(AnalysisData)> m_mapping_callback;
   std::mutex m_process_lock;
+
+  // Frame-level parallelism. The last member, so its threads are joined before anything they use
+  // is destroyed.
+  std::unique_ptr<ThreadPool> m_thread_pool;
 };

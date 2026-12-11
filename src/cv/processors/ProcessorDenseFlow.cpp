@@ -1,7 +1,6 @@
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
-#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -125,27 +124,22 @@ ICVProcessor::AnalysisInput ProcessorDenseFlow::analysisInput()
     // flow) would dilute the flow stats. Shared, not copied: process() allocates a new one.
     cv::UMat moving = m_threshold_output;
 
-    return {std::move(m_threshold_output), [this, flow, gray, moving](AnalysisData &data) mutable {
-        if (!flow.empty()) {
-            std::vector<cv::UMat> layers;
-            std::vector<std::string> names;
-            computeFlowLayers(flow, layers, names);
-
-            // The five flow layers average over the moving pixels only; the focus layers over the
-            // whole contour.
-            const size_t n_flow = layers.size();
-            if (!gray.empty()) appendFocusLayers(gray, layers, names);
-            std::vector<bool> masked(layers.size(), false);
-            std::fill(masked.begin(), masked.begin() + n_flow, true);
-
-            measureStats(data, layers, names, moving, masked);
-        }
+    return {std::move(m_threshold_output), [flow, gray, moving]
+    {
+        std::vector<StatLayer> layers;
+        if (flow.empty()) return layers;
+        // The five flow layers average over the moving pixels only; the focus layers over the
+        // whole contour.
+        layers = computeFlowLayers(flow);
+        for (auto &l : layers) l.mask = moving;
+        if (!gray.empty()) appendFocusLayers(gray, layers);
+        return layers;
     }};
 }
 
-void ProcessorDenseFlow::computeFlowLayers(const cv::UMat& flow, std::vector<cv::UMat>& out_layers,
-                                           std::vector<std::string>& out_names)
+std::vector<StatLayer> ProcessorDenseFlow::computeFlowLayers(const cv::UMat& flow)
 {
+    std::vector<StatLayer> layers;
     std::vector<cv::UMat> flow_vec;
     cv::split(flow, flow_vec);
 
@@ -156,16 +150,13 @@ void ProcessorDenseFlow::computeFlowLayers(const cv::UMat& flow, std::vector<cv:
     cv::UMat flow_x, flow_y;
     flow_vec[0].convertTo(flow_x, -1, 1.0 / w);
     flow_vec[1].convertTo(flow_y, -1, -1.0 / h);
-    out_layers.push_back(flow_x);
-    out_names.push_back("flow_x");
-    out_layers.push_back(flow_y);
-    out_names.push_back("flow_y");
+    layers.push_back({"flow_x", flow_x, {}});
+    layers.push_back({"flow_y", flow_y, {}});
 
     // Same units as delta_centroid_dist.
     cv::UMat mag;
     cv::magnitude(flow_x, flow_y, mag);
-    out_layers.push_back(mag);
-    out_names.push_back("magnitude");
+    layers.push_back({"magnitude", mag, {}});
 
     // Divergence and curl, from the pixel-space flow so they are isotropic whatever the
     // frame's aspect. Both are per frame and independent of the CV resolution. Sobel
@@ -179,8 +170,7 @@ void ProcessorDenseFlow::computeFlowLayers(const cv::UMat& flow, std::vector<cv:
     cv::UMat divergence, curl;
     cv::add(dfx_dx, dfy_dy, divergence);
     cv::subtract(dfx_dy, dfy_dx, curl);
-    out_layers.push_back(divergence);
-    out_names.push_back("divergence");
-    out_layers.push_back(curl);
-    out_names.push_back("curl");
+    layers.push_back({"divergence", divergence, {}});
+    layers.push_back({"curl", curl, {}});
+    return layers;
 }

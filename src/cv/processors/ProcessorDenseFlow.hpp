@@ -19,10 +19,9 @@ public:
      * @brief The five flow layers, from DIS flow (CV_32FC2, pixels per frame, image y down):
      * flow_x, flow_y (fraction of the frame per frame, y up, the centroid_x/y frame), magnitude
      * (same units), divergence (+ = expanding), curl (+ = counter-clockwise on screen). Divergence
-     * and curl are per frame, from the pixel-space flow. Appends to the out vectors.
+     * and curl are per frame, from the pixel-space flow. No masks set.
      */
-    static void computeFlowLayers(const cv::UMat& flow, std::vector<cv::UMat>& out_layers,
-                                  std::vector<std::string>& out_names);
+    static std::vector<StatLayer> computeFlowLayers(const cv::UMat& flow);
 
 
     std::vector<Parameter> getParameters() override{

@@ -146,9 +146,9 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                           v
                 [Analysis thread (pool)]
                   |
-                  +-> [analyzeContours()] (Find Contours, hulls; passthrough: empty data)
+                  +-> [m_contours.analyzeContours()] (Find Contours, hulls; passthrough: empty data)
                   |
-                  +-> [input.stats] -> the processor's pixel stats
+                  +-> [ContourSet::measureStats(input.layers())] -> per-contour pixel stats
                   |
                   +-> [stampResult] -> the FrameStamp: frame_time, n_processor_changes,
                   |                    n_tracking_restarts, frame_interval, aspect
@@ -159,9 +159,9 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
                         |
                         +-> [NewestGate m_tracking.offer(seq)] -> one frame at a time
                               |
-                              +-> [resetTracking() if the frame's n_tracking_restarts is new]
-                              +-> [measureShapes()] (per-contour geometry, centroids)
-                              +-> [track()] (ids, noteOn/noteOff)
+                              +-> [m_contours.measureShapes()] (per-contour geometry, centroids)
+                              +-> [m_contours.track()] (ids, noteOn/noteOff; starts from empty history
+                              |                        when the frame's n_tracking_restarts is new)
                               +-> mapping callback (processMapping: the cue's "frame" tick)
 
 [GL Thread, draw()]
@@ -185,18 +185,20 @@ running it and returns to the pool. A passthrough frame offers an empty analysis
 falls under the same queue-full drop as any other frame.
 
 A processor's whole part in this is `analysisInput()`, which returns an `AnalysisInput`: the
-threshold image contours are found in, and a `stats` callback that fills per-contour pixel
-statistics on the analysis thread. Processors whose stats are "color channels + focus layers of one image" build
-that callback with `colorStats(image, color_mode)`; the others (Canny, DenseFlow,
-TextureSynthesis, SEEDS) write their own. `focus(i)` is computed afterwards, in
-`measureShapes`, from the layers named `edge_strength` and `intensity` (`appendFocusLayers`), so
-a processor without them reads focus 0. `measureStats` measures each contour filled; it can also
-take a mask and the layers it applies to, which then count only the masked pixels (DenseFlow masks
-its flow layers with its motion mask, so a still interior does not dilute them). An empty
-threshold returns an empty input and must leave
-the processor's other buffers untouched, so a skipped frame costs nothing.
+threshold image contours are found in, and a `layers` function that makes, on the analysis thread,
+the named images (`StatLayer`s) the contours' pixel stats are measured over. Processors whose
+layers are "color channels + focus layers of one image" return `colorLayers(image, color_mode)`;
+Canny adds its edge image, DenseFlow its flow layers (masked by its motion mask, so a still interior
+does not dilute them), TextureSynthesis its threshold. Everything after that is `ContourSet`
+(`src/cv/ContourSet.hpp`, `CVPipeline::m_contours`): `analyzeContours` finds the contours,
+`measureStats` measures each one filled over every layer (a layer with a mask counts only the masked
+pixels), `measureShapes` measures the shape, and `track` follows the contours from frame to frame.
+`focus(i)` is computed in `measureShapes` from the layers named `edge_strength` and `intensity`
+(`appendFocusLayers`), so a processor without them reads focus 0. An empty threshold returns an
+empty input and must leave the processor's other buffers untouched, so a skipped frame costs
+nothing.
 
-**The tracking restart count.** Tracking history lives in each processor, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `CVPipeline` keeps `m_n_tracking_restarts`, bumped by a real processor change (in `selectProcessor`, beside `m_n_processor_changes`) and by `/cv/track/reset` (which empties nothing itself); `CVPipeline::processFrame` stamps it on each analysis as `AnalysisData::n_tracking_restarts`. `runTracking`, which the gate runs one item at a time, keeps `m_n_tracking_restarts_applied`: a frame whose count differs first calls `resetTracking()` on its processor, so the first frame after a restart is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes the processor change count, tracking restart count and processor change together and be read together in `CVPipeline::processFrame`: with three separate atomics no load order makes the triple consistent, and a frame stamped with an old tracking restart count but a new processor change count (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_process_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
+**The tracking restart count.** Tracking history lives in the `ContourSet`, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `CVPipeline` keeps `m_n_tracking_restarts`, bumped by a real processor change (in `selectProcessor`, beside `m_n_processor_changes`) and by `/cv/track/reset` (which empties nothing itself); `CVPipeline::processFrame` stamps it on each analysis as `AnalysisData::n_tracking_restarts`. The history carries the count of the frame it was made from, so `ContourSet::track`, which the gate runs one frame at a time, empties it when a frame's count differs: the first frame after a restart is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes the processor change count, tracking restart count and processor change together and be read together in `CVPipeline::processFrame`: with three separate atomics no load order makes the triple consistent, and a frame stamped with an old tracking restart count but a new processor change count (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_process_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
 
 ### b. Thread Safety Strategy
 The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_process_lock` by `CVPipeline::processFrame`, and by `selectProcessor` and `/cv/track/reset`) keeps a frame's processor change count, tracking restart count and processor consistent. A fourth stage, `NewestGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
@@ -225,8 +227,7 @@ To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) where
 *   **Standard Strategy (`std::move`):**
     In `analysisInput`, we use `std::move(m_threshold_output)` to transfer the buffer's pointer to the worker thread. This is instantaneous (~0ms) vs Cloning (~14ms).
     *   *Used by:* every processor except `ProcessorTextureSynthesis`, which hands over a
-        `clone()` of its threshold, and `ProcessorSEEDS`, which moves the threshold but copies its
-        cached label/stat tables.
+        `clone()` of its threshold.
 
 *   **Exception (`clone`):**
     `ProcessorDifference` requires the **Previous Frame** for its history, so `process()` keeps

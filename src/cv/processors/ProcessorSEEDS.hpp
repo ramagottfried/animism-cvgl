@@ -17,26 +17,10 @@ public:
         
     std::vector<Parameter> getParameters() override;
 
-    // Per-superpixel stats, one slot per layer: 3 color channels, edge_strength, intensity.
-    static constexpr int kStatChannels = 5;
-    struct SpStats {
-        double count = 0;
-        double sum[kStatChannels] = {0,0,0,0,0};
-        double sq_sum[kStatChannels] = {0,0,0,0,0};
-        double min_val[kStatChannels] = {999999, 999999, 999999, 999999, 999999};
-        double max_val[kStatChannels] = {-999999, -999999, -999999, -999999, -999999};
-    };
-
 private:
     AnalysisInput analysisInput() override;
     cv::UMat m_threshold_output;
     cv::UMat m_color_src;
-    
-    // Cached Stats for Async
-    std::vector<SpStats> m_cached_stats;
-    std::vector<int> m_cached_parent;
-    cv::Mat m_cached_labels;
-    std::vector<std::string> m_cached_names;
     
     // Parameters
     std::atomic<int> m_color_mode{2};

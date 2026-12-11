@@ -1,6 +1,5 @@
 #include "cv/processors/ProcessorDifference.hpp"
 #include <opencv2/imgproc.hpp>
-#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -61,7 +60,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
         bitwise_not(gray, gray);
     }
     
-    // Color Space Conversion and Sobel moved to the analysis worker (colorStats)
+    // Color Space Conversion and Sobel moved to the analysis worker (colorLayers)
     
     // Blur
     int k = m_gauss_ksize.load();
@@ -95,5 +94,7 @@ void ProcessorDifference::process(const UMat& input, UMat& output) {
 ICVProcessor::AnalysisInput ProcessorDifference::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
-    return {std::move(m_threshold_output), colorStats(std::move(m_resized), m_color_mode.load())};
+    return {std::move(m_threshold_output),
+            [src = std::move(m_resized), mode = m_color_mode.load()]
+            { return colorLayers(src, mode); }};
 }

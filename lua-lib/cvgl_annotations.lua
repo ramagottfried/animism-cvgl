@@ -493,6 +493,7 @@ function AnalysisData:layer_name(idx) end
 --- Mean of a layer over the contour's filled area. Layers depend on the processor; DenseFlow:
 --- 1 flow_x, 2 flow_y (frame fractions per frame, y up), 3 magnitude, 4 divergence, 5 curl,
 --- 6 edge_strength, 7 intensity. Color processors: 3 channels, then edge_strength, intensity.
+--- Canny: b, g, r, edge_strength, intensity, edge.
 --- DenseFlow's flow layers (1-5) count only the contour's moving pixels (flow above /thresh).
 ---@param layer_idx integer Layer index (1-based)
 ---@param contour_idx integer Contour index (1-based)

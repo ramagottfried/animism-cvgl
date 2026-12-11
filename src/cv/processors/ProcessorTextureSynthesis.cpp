@@ -2,7 +2,6 @@
 #include <cstdlib>
 #include <iostream>
 #include <opencv2/imgproc.hpp>
-#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace cv::dnn;
@@ -247,9 +246,8 @@ ICVProcessor::AnalysisInput ProcessorTextureSynthesis::analysisInput()
 
     cv::UMat threshold_clone = m_threshold_output.clone();
 
-    return {threshold_clone, [this, threshold_clone](AnalysisData &data) mutable {
-        std::vector<cv::UMat> layers = { threshold_clone };
-        std::vector<std::string> names = { "synthesis_thresh" };
-        measureStats(data, layers, names);
+    return {threshold_clone, [threshold_clone]
+    {
+        return std::vector<StatLayer>{{"synthesis_thresh", threshold_clone, {}}};
     }};
 }

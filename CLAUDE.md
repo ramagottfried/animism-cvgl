@@ -549,6 +549,8 @@ CV processors (`src/cv/processors/`, `ICVProcessor` base) are the pluggable anal
 `ProcessorGraphSeg`, `ProcessorSEEDS`, `ProcessorTextureEnergy`, `ProcessorTextureSynthesis`).
 `ProcessorTextureSynthesis` runs a MobileNetV3 ONNX model (`models/mobilenet_v3_features.onnx`,
 exported via `scripts/export_mobilenet.py`) for texture/channel-based segmentation.
+A processor only makes images: the one contours are found in, and the layers their pixel stats are
+measured over. `ContourSet` (`src/cv/ContourSet.hpp`) finds, measures and tracks the contours.
 
 ### C++ ↔ Lua bridge (`src/lua/ffi/`)
 Despite the folder name, this is the **Lua C API, not LuaJIT FFI** — there is no `ffi.cdef`

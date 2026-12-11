@@ -1,5 +1,4 @@
 #include "cv/processors/ProcessorCanny.hpp"
-#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -57,27 +56,13 @@ ICVProcessor::AnalysisInput ProcessorCanny::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
 
-    cv::UMat color_src = std::move(m_resized);
+    cv::UMat color = std::move(m_resized);
     cv::UMat edge = std::move(m_edge_output);
 
-    return {std::move(m_threshold_output), [this, color_src, edge](AnalysisData &data) mutable {
-        if (!color_src.empty()) {
-            std::vector<cv::UMat> layers;
-            std::vector<std::string> names;
-
-            std::vector<cv::UMat> channels;
-            cv::split(color_src, channels);
-
-            names = {"r", "g", "b"};
-            for(const auto& c : channels) layers.push_back(c);
-
-            if (!edge.empty()) {
-                layers.push_back(edge);
-                names.push_back("edge");
-            }
-
-            measureStats(data, layers, names);
-        }
+    return {std::move(m_threshold_output), [color, edge]
+    {
+        auto layers = colorLayers(color, 0);
+        if (!layers.empty() && !edge.empty()) layers.push_back({"edge", edge, {}});
+        return layers;
     }};
 }
-

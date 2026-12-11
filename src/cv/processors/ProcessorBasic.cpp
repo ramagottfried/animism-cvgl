@@ -1,5 +1,4 @@
 #include "cv/processors/ProcessorBasic.hpp"
-#include "utils/ThreadPool.hpp"
 
 using namespace cv;
 using namespace std;
@@ -40,7 +39,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
 
 
 
-    // Color conversion and Sobel moved to the analysis worker (colorStats) for performance
+    // Color conversion and Sobel moved to the analysis worker (colorLayers) for performance
     
     if (m_invert.load()) {
         bitwise_not(src_gray, src_gray);
@@ -79,5 +78,7 @@ void ProcessorBasic::process(const UMat& input, UMat& output) {
 ICVProcessor::AnalysisInput ProcessorBasic::analysisInput()
 {
     if (m_threshold_output.empty()) return {};
-    return {std::move(m_threshold_output), colorStats(std::move(m_src_color_sized), m_color_mode.load())};
+    return {std::move(m_threshold_output),
+            [src = std::move(m_src_color_sized), mode = m_color_mode.load()]
+            { return colorLayers(src, mode); }};
 }

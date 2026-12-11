@@ -3,19 +3,17 @@
 #include "params/IControllable.hpp"
 #include "cv/AnalysisData.hpp"
 #include <opencv2/core.hpp>
-#include <atomic>
 #include <string>
 #include <functional>
-#include <chrono>
 #include <set>
 #include <vector>
-
-class ThreadPool;
 
 /**
  * @class ICVProcessor
  * @brief One CV analysis strategy (ProcessorBasic, ProcessorCanny, ProcessorDenseFlow, ...): turns
- * each camera frame into the image contours are found in, and owns its own parameters and state.
+ * each camera frame into the image contours are found in and the layers their pixel stats are
+ * measured over (analysisInput), and owns its own parameters and state. Finding, measuring and
+ * tracking the contours is ContourSet's.
  */
 class ICVProcessor : public IControllable {
     friend class CVPipeline;
@@ -67,69 +65,29 @@ private:
     CvTexMap* m_publish_out = nullptr;
     std::set<std::string> m_publish_warned; // read only by publish()
 
-protected:
+public:
     /**
-     * @brief Per-contour statistics of each layer over the contour's filled area.
-     * @param mask optional CV_8U, same size as the layers. A layer whose masked[l] is true counts
-     *        only the contour's pixels where mask != 0 (its stats are 0 if there are none); every
-     *        other layer counts the whole filled contour. masked empty = no layer masked.
+     * @brief The three channels of `bgr` in color_mode's space (0 = BGR, 1 = HLS, 2 = Lab), then the
+     * focus layers of its gray. Empty when `bgr` is. Converts, so it belongs in
+     * AnalysisInput::layers.
      */
-    void measureStats(AnalysisData& data, const std::vector<cv::UMat>& layers,
-                      const std::vector<std::string>& names, const cv::UMat& mask = cv::UMat(),
-                      const std::vector<bool>& masked = {});
-    
-    /**
-     * @brief Feature layers for measureStats: the three channels of `color`, named for the space
-     * `color_mode` says it is ALREADY in (0=BGR, 1=HLS, 2=Lab), then the focus layers of `gray`
-     * (appendFocusLayers). Converts nothing: colorStats converts on the analysis worker, and a
-     * processor that already works in a color space passes the image it has.
-     */
-    void computeFeatureLayers(const cv::UMat& color, const cv::UMat& gray, int color_mode,
-                              std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
+    static std::vector<StatLayer> colorLayers(const cv::UMat& bgr, int color_mode);
 
+protected:
     /**
      * @brief Appends the two layers focus(i) is computed from: "edge_strength" (Gx^2 + Gy^2,
      * per-pixel derivatives) and "intensity" (gray itself). gray must be unblurred, single channel.
      */
-    static void appendFocusLayers(const cv::UMat& gray, std::vector<cv::UMat>& out_layers, std::vector<std::string>& out_names);
+    static void appendFocusLayers(const cv::UMat& gray, std::vector<StatLayer>& layers);
 
-public:
-    /**
-     * @brief Measures each contour from this frame alone: focus, areas, solidity, extent, rotated
-     * rect, moments, centroids, defect stats. Per contour, on the contour pool; without one (after
-     * CVPipeline::shutdownWorkers) it measures nothing.
-     */
-    void measureShapes(AnalysisData &data);
-
-    /**
-     * @brief Matches this frame's contours to the last tracked frame's (ids, note-on / sustain /
-     * note-off lists, deltas, start times), then keeps this frame as the history. Reads
-     * measureShapes' centroids. CVPipeline runs it one frame at a time.
-     */
-    void track(AnalysisData &data);
-
-    /**
-     * @brief Inject the thread pool for parallel geometry.
-     */
-    void setThreadPools(ThreadPool* contour_pool);
-
-    /**
-     * @brief Set the tracking radius for object association.
-     */
-    virtual void setTrackRadius(double radius) { m_track_radius = radius; }
-
-    /**
-     * @brief Reset tracking history.
-     */
-    void resetTracking();
-
-protected:
     /**
      * @brief What one frame's analysis needs, handed from the processor to the worker thread.
      */
     struct AnalysisInput {
-        cv::UMat threshold;                        // contours are found in this; empty = nothing to do
-        std::function<void(AnalysisData &)> stats; // fills pixel stats, runs on the worker
+        cv::UMat threshold; // contours are found in this; empty = nothing to do
+        // Makes the layers the contours' pixel stats are measured over, on the analysis thread;
+        // empty = no stats.
+        std::function<std::vector<StatLayer>()> layers;
     };
 
     /**
@@ -140,31 +98,4 @@ protected:
      * member out: a skipped frame must leave the processor's buffers as they were.
      */
     virtual AnalysisInput analysisInput() = 0;
-
-    /**
-     * @brief The usual stats callback: converts the BGR color_src to color_mode's space and its
-     * gray on the analysis worker, then measures computeFeatureLayers per contour. A no-op when
-     * color_src is empty.
-     */
-    std::function<void(AnalysisData &)> colorStats(cv::UMat color_src, int color_mode);
-
-    /**
-     * @brief findContours on `threshold`, with hulls and defects; for derived classes.
-     */
-    AnalysisData analyzeContours(
-        cv::UMat threshold,
-        float minsize,
-        float maxsize,
-        bool parents_only);
-
-    ThreadPool* m_contour_pool = nullptr;
-
-    // Tracking State
-    AnalysisData m_prev_data;
-    std::vector<int> m_id_used;
-    std::mutex m_track_lock;
-    
-    // Tracking parameters
-    std::atomic<double> m_track_radius{0.2};
-    const size_t m_maxIDs = 2048;
 };

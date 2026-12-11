@@ -1,8 +1,8 @@
 # Compositing framework (fields, targets, operations; analysis stages) — plan
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
-G3, G3-mix, G4 (2026-11-23 to 2026-11-27) and G5 (2026-12-10); see each "as built". Not started:
-C2, C3, W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10) and C2 (2026-12-11); see each "as
+built". Not started: C3, W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -369,8 +369,11 @@ Each step is usable on its own.
   file reads its own last frame, so a trail or echo is a shader file beside the loop. Discussed:
   see G5 (in discussion). Specified 2026-12-10: see the G5 spec. Built 2026-12-10 (G5 as built).
 - **C2.** Contour sets separated from stages: tracking moves out of `ICVProcessor`; stats can come
-  from any product.
+  from any product. Specified 2026-12-11: see the C2 spec. Built 2026-12-11 (C2 as built).
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
+  Starts (chat, 2026-12-11) with separate OSC addresses per processor, because `/cv/thresh` sets
+  five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); then Basic's contours with
+  DenseFlow's flow stats.
 - **W.** Wiring from Lua, alongside G3 and C3.
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
   ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
@@ -4224,8 +4227,8 @@ Agreed in chat 2026-12-10: items 1-5 as recommended.
 
 ## G5 spec
 
-Status: **built 2026-12-10**; see G5 as built, at the end of this spec. Checked by hand:
-`feedback-test.lua`'s `trails` state. Not yet: its `c` key, and saving `trails.fs` while it runs.
+Status: **built 2026-12-10**; see G5 as built, at the end of this spec. Checked by hand
+2026-12-11: `feedback-test.lua`'s `trails` state, its `c` key, and saving `trails.fs` while it runs.
 
 Written 2026-12-10 from items 1-5 above. Points A-C ("Raised while writing") were agreed in chat the
 same day. Code names are the current ones
@@ -4441,6 +4444,213 @@ Built to the spec, 2026-12-10, with no departures. What the spec left open:
   that do.
 - **`feedback-test.lua`'s `m`**: the mode and target called `wipe` above are now `reveal`.
 
+## C2 spec
+
+Status: **built 2026-12-11**; see C2 as built, below the spec.
+
+The scope, and the changes to SEEDS's and Canny's stats, were agreed in chat 2026-12-11. How the
+code is split was decided in writing this. Code names are the current ones (`src/cv/`).
+
+### What it does
+
+Today each of the eight processors (`ICVProcessor`) makes an image, finds contours in it, measures
+them and keeps the tracking history. After C2 a processor only makes images: the one contours are
+found in, and the named images (layers) their pixel stats are measured over. A `ContourSet`, owned
+by `CVPipeline`, finds, measures and tracks the contours.
+
+Nothing changes in Lua, OSC, the panel or the picture, except:
+- **SEEDS's stats** are measured over each contour's pixels, like every other processor's. They were
+  the merged superpixel's own, accumulated while segmenting. The layers keep their names and order;
+  the numbers shift a little (the one-pixel boundary no longer counts, and `edge_strength` and
+  `intensity` come from gray, not from Lab's L).
+- **Canny's stats**: the layers are `b g r edge_strength intensity edge`. They were `r g b edge`,
+  with red and blue swapped (frames are BGR), and `focus` always 0 for want of the two focus layers.
+
+### Code
+
+`AnalysisData.hpp`, beside `CvTexMap`:
+
+```cpp
+// One image per-contour pixel stats are measured over, under the name Lua and OSC read it by. A CV
+// processor makes it and ContourSet::measureStats reads it.
+struct StatLayer
+{
+  std::string name;
+  cv::UMat image; // one channel, 8U, 8S or 32F, the size of the image the contours are found in
+  cv::UMat mask;  // 8U, the same size: only pixels where it is not 0 count; empty = all count
+};
+```
+
+`AnalysisData::halfW` and `halfH` start at 0 (they are unset today until contours are found).
+
+**`ICVProcessor`** keeps `process`, `run`, `publish`, `texNames`, `reset`, `getName`, and:
+
+```cpp
+  // The three channels of `bgr` in color_mode's space (0 = BGR, 1 = HLS, 2 = Lab), then the focus
+  // layers of its gray. Empty when `bgr` is. Converts, so it belongs in AnalysisInput::layers.
+  static std::vector<StatLayer> colorLayers(const cv::UMat &bgr, int color_mode); // public
+
+protected:
+  struct AnalysisInput
+  {
+    cv::UMat threshold; // contours are found in this; empty = nothing to do
+    // Makes the layers the contours' pixel stats are measured over, on the analysis thread; empty =
+    // no stats.
+    std::function<std::vector<StatLayer>()> layers;
+  };
+  virtual AnalysisInput analysisInput() = 0;
+  // Appends the two layers focus(i) is computed from ...
+  static void appendFocusLayers(const cv::UMat &gray, std::vector<StatLayer> &layers);
+```
+
+It loses `analyzeContours`, `measureStats`, `measureShapes`, `track`, `resetTracking`,
+`setTrackRadius`, `setThreadPools`, `computeFeatureLayers` and `colorStats` (both now
+`colorLayers`), and every tracking member.
+
+`colorLayers` replaces a function that returned a function, so a processor's side is:
+
+```cpp
+    return {std::move(m_threshold_output),
+            [src = std::move(m_src_color_sized), mode = m_color_mode.load()]
+            { return colorLayers(src, mode); }};
+```
+
+- Basic, Difference, GraphSeg, TextureEnergy and now SEEDS: the above.
+- Canny: `colorLayers(src, 0)`, then `{"edge", edge, {}}` when both are there.
+- DenseFlow: `computeFlowLayers(flow)`, which returns `std::vector<StatLayer>` instead of filling two
+  vectors, each with `mask = moving`; then `appendFocusLayers(gray, layers)`, unmasked.
+- TextureSynthesis: `{"synthesis_thresh", threshold, {}}`.
+- SEEDS loses `SpStats`, `kStatChannels`, the `m_cached_*` stats, labels, parents and names, and the
+  passes in `process` that fill them. The segmentation itself is untouched.
+
+**`src/cv/ContourSet.{hpp,cpp}`**, new:
+
+```cpp
+// The contours of one image: finds them, measures them, and tracks them from frame to frame.
+// CVPipeline has one, for the active processor.
+//
+// Threads: analyzeContours and measureStats run on several analysis threads at once, a frame each.
+// measureShapes and track run one frame at a time, in frame order (CVPipeline's NewestGate).
+class ContourSet : public IControllable
+{
+public:
+  explicit ContourSet(ThreadPool &contour_pool);
+
+  AnalysisData analyzeContours(const cv::UMat &threshold) const;
+  static void measureStats(AnalysisData &data, const std::vector<StatLayer> &layers);
+  void measureShapes(AnalysisData &data);
+  void track(AnalysisData &data);
+
+  // /cv/track_radius, /cv/min_size, /cv/max_size, /cv/parents_only
+  std::vector<Parameter> getParameters() override;
+```
+
+- The four bodies move as they are, apart from what follows.
+- `analyzeContours` reads its own `m_min_size`, `m_max_size` and `m_parents_only` (atomics, moved
+  from `CVPipeline`). They were read on the camera thread when the frame was accepted; now on the
+  analysis thread a moment later.
+- `measureStats`: each layer has its own mask. An empty list does nothing. A layer, or its mask,
+  that breaks `StatLayer`'s rules prints an error naming the layer, and the frame has no pixel stats
+  (a smaller layer is read out of bounds today). The size to match is the contours' image's, from
+  `halfW`/`halfH`. As today, `layer_names` is set before anything else, and a frame with no contours
+  stops there.
+- `measureShapes` always has its pool: the `if (m_contour_pool)` goes.
+- `track` reads and writes the history directly: only one thread at a time touches it, so
+  `m_track_lock` and the working copies go. It also starts afresh by itself: the history
+  (`m_prev_data`) carries its own frame's `n_tracking_restarts`, so a frame with another value
+  empties it first. Nothing calls `resetTracking` any more, and `m_n_tracking_restarts_applied` goes.
+- One history for eight processors loses nothing: a processor change already empties it.
+
+**`CVPipeline`**:
+- `ThreadPool m_contour_thread_pool{8};` then `ContourSet m_contours{m_contour_thread_pool};`, and
+  `m_thread_pool` becomes the last member, so that everything its threads use outlives them.
+- `analyzeFrame`'s task: `data = m_contours.analyzeContours(input.threshold)`, then
+  `if (input.layers) ContourSet::measureStats(data, input.layers())`, `stampResult`, `processResult`.
+  Passthrough's input is empty, so its result is, with no case of its own.
+- The gate holds `AnalysisData` (`TrackingItem` goes, and `proc` from `processResult`). `runTracking`
+  is `measureShapes`, `track`, then the mapping callback. A passthrough frame goes through it too:
+  no contours, and its restart count differs from the last processor's, so it leaves an empty
+  history, which the next processor's first frame would have emptied anyway.
+- `getParameters`: `m_contours.getParameters()`, then `/cv/track/reset`: same order as today.
+- `shutdownWorkers` is `m_thread_pool.reset()`: the analysis threads finish and join, and the contour
+  pool, idle by then, goes with the `CVPipeline`. Today it first nulls the pool pointer those threads
+  may be reading, which can crash as the app quits (read in the code, not seen).
+- The unused `m_color_mode` goes.
+
+### Tests (`cvgl_tests`)
+
+The check that nothing else changed is the CV tests as they are: `test_cv_tracking_restarts`,
+`test_cv_frame_stamps` and `test_cv_textures` untouched, and `test_cv_focus`,
+`test_cv_masked_stats`, `test_cv_tracker_recycled_id` and `test_cv_flow_layers` with the same
+assertions on the new calls (`FocusTestProcessor` goes). New:
+
+- `test_cv_masked_stats` 6: two layers with different masks, each averaged over its own. 7: a layer
+  at half size, then a mask at half size: no stats and no crash.
+- `test_cv_tracker_recycled_id` 8: one blob in three frames stamped 1, 1, 2: note-on, sustain,
+  note-on again with no note-off and no sustain.
+- `test_cv_stats_layers`, through `CVPipeline::processFrame`:
+  1. Canny, a red rectangle on black: the six names in order; mean `r` high and `b` near 0;
+     `focus` above 0.
+  2. SEEDS, a half dark and a half light frame: the five names; a contour whose mean `intensity` is
+     the dark half's, and one whose is the light half's.
+- `test_cv_shutdown`: frames of about 100 contours each, `shutdownWorkers()` while some are still in
+  analysis; every result that reaches the mapping callback has all its contours measured. Today the
+  ones still waiting come back unmeasured, or it crashes.
+
+### Not in C2
+
+Several processors per frame, several contour sets, mask algebra, addresses per processor (all C3).
+Layers of different sizes: C3 makes them possible (TextureSynthesis's images are the model's size),
+so C3 decides whether to resample.
+
+### Docs on landing
+
+`CHANGELOG.md` (Canny's and SEEDS's stats; the split); `ARCHITECTURE.md` §3a (the diagram,
+`analysisInput`, the tracking restart count) and §3c; `CLAUDE.md` (the CV processors paragraph);
+`cvgl_annotations.lua` (`layer_stat_mean`: Canny's layers); this plan's status and "C2 as built".
+
+### Decided against (C2)
+
+In chat, 2026-12-11:
+- The split and C3's first pairing as one step, and designing all of C3 first: a step that changes
+  nothing is checked by the tests there are.
+- A processor handing over ready-made stats (what SEEDS does): a second path, which C3 could not
+  measure over another processor's contours.
+
+In writing (not discussed):
+- `CVPipeline` telling the contour set to reset, with a count of its own to compare: the history
+  already carries the count it belongs to, and in C3 each set would need its own.
+
+### Audit (2026-12-11, before building)
+
+Against the checklist:
+- Readers: `StatLayer::name` (`layer_name`, `/pix/<name>/...`), `image` and `mask` (`measureStats`;
+  only DenseFlow sets a mask, and C3 needs it per layer). `AnalysisInput`'s two, `analyzeFrame`.
+- A new `ContourSet`'s history has restart count 0 and counts start at 1, so its first frame empties
+  an empty history.
+- Frames skipped by the gate do not matter to the reset: it compares with the last frame tracked,
+  not with a change seen.
+- After `shutdownWorkers` nothing calls the set: `analyzeFrame` returns without a pool. A parameter
+  set after it writes to a live atomic.
+- The size check must come after "no contours": DenseFlow's first frame after a size change can
+  carry the flow of an earlier, unanalysed frame, at the old size. It has no contours.
+
+### C2 as built
+
+As the spec. `cvgl_tests` passes; not yet run in the app.
+
+- **The new tests on the code before C2** (its tree plus the two tests): `test_cv_stats_layers`
+  fails on Canny (the layers are `r g b edge`, `focus` 0) and on SEEDS (its `intensity` was Lab L:
+  41 and 206). `test_cv_shutdown` fails, with 100 to 400 contours unmeasured per trial; no crash
+  was seen.
+- **`test_cv_stats_layers` 2's fixture** is a dark 120x120 corner, not a half dark and half light
+  frame.
+- **Found: a contour inside another has no pixel stats** (all 0, so `focus` too). `findContours`
+  lists the inner one first, and `measureStats` fills each contour into one label map in list order,
+  so the outer one's fill covers it: a probe's island of 1681 pixels counted 0 of them. A ring's hole
+  comes after the ring and keeps its own. Moved unchanged from the old code for seven processors,
+  new for SEEDS, whose spec above says only that its numbers shift a little. Open.
+
 ## To explore later
 
 - **GPU-to-CPU readback: recording, and GL before CV** (raised 2026-11-25, C1 item 7). Nothing reads
@@ -4575,7 +4785,7 @@ Built to the spec, 2026-12-10, with no departures. What the spec left open:
    bundle, with `analysis:set("motion")` for a named set. Pre-release, so one shape and no shim.
 3. ~~Field staleness~~ — decided, see Decided.
 4. ~~Stage-2 parameters~~ — decided, see Decided.
-5. **Composite processor as an intermediate step** before C2/C3, or go straight to stages.
+5. ~~Composite processor as an intermediate step~~ — straight to C2 (2026-12-11).
 6. ~~`matte` renamed~~ — decided `mix(a, b, mask)`, see Decided (2026-11-24).
 7. ~~A `motion` producer in G2-mask~~ — decided, in the G2-mask spec.
 8. **W: how runtime instances are addressed, and the target pool** (from the SynthDef reading,
