@@ -6,6 +6,40 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — several CV processors at once (breaking)
+
+`/cv/process` lists the CV processors to run. It replaces `/cv/use/preprocess`, and one name alone
+does what it did there.
+
+```lua
+["/cv/use/preprocess"] = "basic",      -- before
+["/cv/process"] = "basic",             -- now
+["/cv/process"] = "basic denseflow",   -- Basic's contours, with DenseFlow's flow
+```
+
+The first processor finds the contours (and makes `cv_mask` and `cv_display`). Every one's layers are
+measured over them, so here each blob has its color, its focus and its motion:
+
+```lua
+for i = 1, analysis:num_contours() do
+  local vx     = analysis:layer_stat_mean("flow_x", i)
+  local moving = analysis:layer_stat_mean("moving", i)
+end
+```
+
+- **`layer_stat_mean`, `layer_stat_var` and `layer_stat_max` take a layer's name**, or its index as
+  before. A name that was not measured reads 0.
+- **`moving`** is a new DenseFlow layer: its mean is the share of the contour's pixels that move, 0
+  to 1. The flow layers average over the moving pixels only (those above `/cv/denseflow/thresh`), so a
+  few stray ones in a still blob read as motion; `moving` tells them apart.
+- Of two layers with one name (`edge_strength`, `intensity`), the first in the list is kept.
+- Changing the first processor restarts tracking. Changing only the others does not.
+- A list that can't run leaves the running processors as they are and prints why: an unknown name,
+  `none` with others, or `texturesynthesis` with others.
+- **Canny's color layers follow `/cv/color_mode`** like the other processors', so they are now
+  `l a b` by default. They were always `b g r`.
+- The panel and the settings dump show the settings of every running processor.
+
 ## 2026-12-11 — each CV processor has its own addresses (breaking)
 
 A CV processor's settings are at `/cv/<processor>/<setting>`, with the names `/cv/use/preprocess`

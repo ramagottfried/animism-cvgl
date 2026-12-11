@@ -9,7 +9,9 @@
 #include <cstdio>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/core/ocl.hpp>
+#include <algorithm>
 #include <iostream>
+#include <sstream>
 
 // Processors
 #include "cv/processors/ProcessorBasic.hpp"
@@ -33,7 +35,7 @@ CVPipeline::CVPipeline()
 
   printf("cv optimization %i\n", cv::useOptimized());
 
-  // Initialize Processors. The key is what /cv/use/preprocess selects by; order only sets the GUI
+  // Initialize Processors. The key is what /cv/process selects by; order only sets the GUI
   // list.
   auto add = [this](const char* key, std::unique_ptr<ICVProcessor> p) {
     m_processor_keys.push_back(key);
@@ -48,7 +50,7 @@ CVPipeline::CVPipeline()
   add("seeds", std::make_unique<ProcessorSEEDS>());
   add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
 
-  m_active_processor = m_processors[0].get();
+  m_running = {m_processors[0].get()};
 }
 
 
@@ -57,55 +59,135 @@ std::vector<Parameter> CVPipeline::getStrategyParams()
   std::vector<std::string> choices{"none"};
   choices.insert(choices.end(), m_processor_keys.begin(), m_processor_keys.end());
   return {
-    param::Choice("/cv/use/preprocess", 
-        "Select the CV processor by name, or \"none\" for passthrough.",
+    param::Choice("/cv/process",
+        "The CV processors to run, by name, separated by spaces: the first finds the contours, "
+        "every one's layers are measured over them. \"none\" runs nothing (passthrough).",
         std::move(choices),
-        [this]() -> std::string {
-          int i = m_use_preprocess.load();
-          return i < 0 ? "none" : m_processor_keys[i];
-        },
-        [this](const std::string &key) {
-          if (key == "none") {
-            selectProcessor(-1, nullptr);
-            return;
-          }
-          for (size_t i = 0; i < m_processor_keys.size(); ++i) {
-            if (m_processor_keys[i] == key) {
-              selectProcessor((int)i, m_processors[i].get());
-              return;
-            }
-          }
-          std::string known = "none";
-          for (const auto& k : m_processor_keys) known += ", " + k;
-          std::cerr << "\033[1;31m[CVPipeline] /cv/use/preprocess: no processor \"" << key
-                    << "\". Known: " << known << "\033[0m" << std::endl;
-        })
+        [this]() { return processNames(); },
+        [this](const std::string &names) { setProcess(names); })
   };
 }
 
-// Re-selecting the current processor (a cue that sends the same /cv/use/preprocess) is not a
-// change.
-void CVPipeline::selectProcessor(int index, ICVProcessor* proc)
+bool CVPipeline::isRunning(const ICVProcessor *proc) const
 {
   std::lock_guard<std::mutex> lock(m_select_lock);
-  m_use_preprocess = index;
-  if (m_active_processor.exchange(proc) != proc)
+  return std::find(m_running.begin(), m_running.end(), proc) != m_running.end();
+}
+
+std::string CVPipeline::processNames() const
+{
+  std::lock_guard<std::mutex> lock(m_select_lock);
+  std::string names;
+  for (ICVProcessor *proc : m_running)
+  {
+    for (size_t i = 0; i < m_processors.size(); ++i)
+    {
+      if (m_processors[i].get() != proc) continue;
+      if (!names.empty()) names += ' ';
+      names += m_processor_keys[i];
+    }
+  }
+  return names.empty() ? "none" : names;
+}
+
+void CVPipeline::setProcess(const std::string &names)
+{
+  auto refuse = [&](const std::string &why)
+  {
+    std::cerr << "\033[1;31m[CVPipeline] /cv/process \"" << names << "\": " << why << "\033[0m"
+              << std::endl;
+  };
+
+  std::vector<ICVProcessor *> running;
+  bool none = false;
+  std::istringstream words(names);
+  std::string key;
+  while (words >> key)
+  {
+    if (key == "none")
+    {
+      none = true;
+      continue;
+    }
+    ICVProcessor *proc = nullptr;
+    for (size_t i = 0; i < m_processor_keys.size(); ++i)
+      if (m_processor_keys[i] == key) proc = m_processors[i].get();
+    if (!proc)
+    {
+      std::string known = "none";
+      for (const auto &k : m_processor_keys) known += ", " + k;
+      refuse("no processor \"" + key + "\". Known: " + known);
+      return;
+    }
+    // A name listed twice runs once.
+    if (std::find(running.begin(), running.end(), proc) == running.end()) running.push_back(proc);
+  }
+  if (none && !running.empty())
+  {
+    refuse("\"none\" runs nothing, so it cannot be listed with others");
+    return;
+  }
+  if (running.size() > 1)
+  {
+    for (size_t i = 0; i < m_processors.size(); ++i)
+    {
+      ICVProcessor *proc = m_processors[i].get();
+      if (proc->runsAlone() && std::find(running.begin(), running.end(), proc) != running.end())
+      {
+        refuse("\"" + m_processor_keys[i] +
+               "\" runs alone: its image is not the camera frame's size");
+        return;
+      }
+    }
+  }
+  selectProcessors(std::move(running));
+}
+
+// A cue's init output is applied twice, and a cue may send the same list again: neither is a
+// change. Only a different first processor is: it finds the contours.
+void CVPipeline::selectProcessors(std::vector<ICVProcessor *> running)
+{
+  std::lock_guard<std::mutex> lock(m_select_lock);
+  ICVProcessor *before = m_running.empty() ? nullptr : m_running.front();
+  ICVProcessor *after = running.empty() ? nullptr : running.front();
+  m_running = std::move(running);
+  if (after != before)
   {
     m_n_processor_changes.fetch_add(1);
     ++m_n_tracking_restarts;
   }
 }
 
-
-CvTexMap CVPipeline::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
-                            const std::set<std::string> &in_use)
+std::vector<StatLayer>
+CVPipeline::statLayers(const std::vector<ICVProcessor::AnalysisInput> &inputs, int color_mode)
 {
-    // A processor coming back after another (or after passthrough) must not compare its first
-    // frame against one from before the switch.
-    if (proc && proc != m_last_proc) proc->reset();
-    m_last_proc = proc;
+  std::vector<StatLayer> all;
+  for (const auto &input : inputs)
+  {
+    if (!input.layers) continue;
+    for (auto &layer : input.layers(color_mode))
+    {
+      bool taken = std::any_of(all.begin(), all.end(),
+                               [&](const StatLayer &l) { return l.name == layer.name; });
+      if (!taken) all.push_back(std::move(layer));
+    }
+  }
+  return all;
+}
 
-    if (!proc) return {};
+
+CvTexMap CVPipeline::preprocess(const cv::UMat &input_frame,
+                                const std::vector<ICVProcessor *> &running,
+                                const std::set<std::string> &in_use)
+{
+    // A processor coming back after others (or after passthrough) must not compare its first
+    // frame against one from before the switch.
+    for (ICVProcessor *proc : running)
+        if (std::find(m_last_running.begin(), m_last_running.end(), proc) == m_last_running.end())
+            proc->reset();
+    m_last_running = running;
+
+    if (running.empty()) return {};
 
     float scale = m_resize.load();
     if (scale <= 0.0f) scale = 1.0f;
@@ -117,8 +199,16 @@ CvTexMap CVPipeline::preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
         resized_input = input_frame;
     }
 
-    cv::UMat output;
-    return proc->run(resized_input, output, in_use);
+    // The first one's textures are the ones returned; the others publish nothing.
+    static const std::set<std::string> no_textures;
+    CvTexMap textures;
+    for (size_t i = 0; i < running.size(); ++i)
+    {
+        cv::UMat output;
+        CvTexMap made = running[i]->run(resized_input, output, i == 0 ? in_use : no_textures);
+        if (i == 0) textures = std::move(made);
+    }
+    return textures;
 }
 
 
@@ -131,7 +221,7 @@ void CVPipeline::stampResult(AnalysisData &data, const FrameStamp &s)
     data.aspect = s.aspect;
 }
 
-void CVPipeline::analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc)
+void CVPipeline::analyzeFrame(const FrameStamp &stamp, const std::vector<ICVProcessor *> &running)
 {
     // Called only by processFrame, under m_process_lock, so seq order is frame order.
     if (m_shutting_down || !m_thread_pool) return;
@@ -155,16 +245,22 @@ void CVPipeline::analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc)
         return;
     }
 
-    ICVProcessor::AnalysisInput input =
-        proc ? proc->analysisInput() : ICVProcessor::AnalysisInput{};
-    if (proc && input.threshold.empty()) return; // no result for this frame
+    std::vector<ICVProcessor::AnalysisInput> inputs;
+    for (ICVProcessor *proc : running)
+    {
+        inputs.push_back(proc->analysisInput());
+        // The first finds the contours: with no image from it there is no result for this frame,
+        // and the others keep their buffers.
+        if (inputs.front().threshold.empty()) return;
+    }
 
     const uint64_t seq = ++m_frame_seq;
-    m_thread_pool->enqueue([this, input = std::move(input), stamp, seq]() mutable {
+    m_thread_pool->enqueue([this, inputs = std::move(inputs), stamp, seq]() mutable {
         if (m_shutting_down) return;
-        // Passthrough (no processor) has an empty input, so an empty result
-        AnalysisData data = m_contours.analyzeContours(input.threshold);
-        if (input.layers) ContourSet::measureStats(data, input.layers(m_color_mode));
+        // Passthrough (no processor) has no input, so an empty image and an empty result
+        AnalysisData data =
+            m_contours.analyzeContours(inputs.empty() ? cv::UMat() : inputs.front().threshold);
+        ContourSet::measureStats(data, statLayers(inputs, m_color_mode));
         stampResult(data, stamp);
         processResult(seq, std::move(data));
     });
@@ -220,17 +316,17 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
   if (!cv_lock.owns_lock())
     return false;
 
-  // Processor change count, tracking restart count and processor read together: see m_select_lock.
-  // The analysis runs on the processor that preprocessed this frame even if /cv/use/preprocess
-  // lands in between.
+  // Processor change count, tracking restart count and processors read together: see m_select_lock.
+  // The analysis runs on the processors that preprocessed this frame even if /cv/process lands in
+  // between.
   FrameStamp stamp;
   stamp.frame_time = frame_timestamp;
-  ICVProcessor *proc;
+  std::vector<ICVProcessor *> running;
   {
     std::lock_guard<std::mutex> sl(m_select_lock);
     stamp.n_processor_changes = m_n_processor_changes.load();
     stamp.n_tracking_restarts = m_n_tracking_restarts;
-    proc = m_active_processor.load();
+    running = m_running;
   }
   // Every accepted frame moves the interval, analysed or not: a flow value spans the gap since
   // the previous accepted frame.
@@ -245,7 +341,7 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
     std::lock_guard<std::mutex> wl(m_textures_in_use_lock);
     in_use = m_textures_in_use;
   }
-  CvTexMap textures = CVPipeline::preprocess(frame, proc, in_use);
+  CvTexMap textures = CVPipeline::preprocess(frame, running, in_use);
 
   // Taken under the CV lock so the analysis frame matches the analysis input.
   if (!frame.empty())
@@ -261,7 +357,7 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
 
   if (analyze)
   {
-    analyzeFrame(stamp, proc);
+    analyzeFrame(stamp, running);
   }
   return true;
 }

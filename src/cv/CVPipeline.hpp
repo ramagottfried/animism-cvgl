@@ -24,10 +24,11 @@ class CVPipeline : public IControllable
 public:
   CVPipeline();
 
-  // Preprocess: runs `proc` on the frame and returns the `in_use` textures it published (names
-  // without "cv_"). `proc` is reset when it differs from the last one run (null included). `proc`
-  // nullptr is passthrough: publishes nothing.
-  CvTexMap preprocess(const cv::UMat &input_frame, ICVProcessor *proc,
+  // Preprocess: runs `running` on the frame, one after another in list order, and returns the
+  // `in_use` textures the first one published (names without "cv_"); the others publish nothing.
+  // A processor not in the last call's list is reset. An empty list is passthrough: publishes
+  // nothing.
+  CvTexMap preprocess(const cv::UMat &input_frame, const std::vector<ICVProcessor *> &running,
                       const std::set<std::string> &in_use);
 
   // Frame Buffer Management
@@ -51,12 +52,15 @@ public:
   // "cv_".
   std::vector<std::string> texNames() const;
 
-  // Allow GUI to inspect active processor
-  ICVProcessor* getActiveProcessor() const { return m_active_processor.load(); }
+  // True while /cv/process lists this processor.
+  bool isRunning(const ICVProcessor *proc) const;
+  // The running processors' names, as /cv/process takes them ("basic denseflow", "none").
+  std::string processNames() const;
 
-  // Counts real processor changes (/cv/use/preprocess), from 1. Analysis results carry the value in
-  // force when their frame was preprocessed, so geometry from a deselected processor can be told
-  // apart from the current one's (AnalysisData::n_processor_changes).
+  // Counts real processor changes (a different first processor in /cv/process), from 1. Analysis
+  // results carry the value in force when their frame was preprocessed, so geometry from a
+  // deselected processor can be told apart from the current one's
+  // (AnalysisData::n_processor_changes).
   uint64_t processorChangeCount() const { return m_n_processor_changes.load(); }
 
   // True when the processor has changed since `data` was made, and for data never stamped (0).
@@ -65,10 +69,10 @@ public:
     return data.n_processor_changes != m_n_processor_changes.load();
   }
 
-  // Names /cv/use/preprocess accepts, in m_processors order; "none" (passthrough) is not listed.
+  // Names /cv/process accepts, in m_processors order; "none" (passthrough) is not listed.
   const std::vector<std::string>& getProcessorKeys() const { return m_processor_keys; }
 
-  // Every processor, active or not (their parameters are all registered at startup).
+  // Every processor, running or not (their parameters are all registered at startup).
   const std::vector<std::unique_ptr<ICVProcessor>>& getProcessors() const { return m_processors; }
 
   // Preprocesses `frame` (from camera `camera_id`), stores it as the next analysis frame and, if
@@ -126,9 +130,10 @@ protected:
   static constexpr size_t kMaxQueuedFrames = 4;
 
   // Called only by processFrame, under m_process_lock. Drops the frame when shutting down or when
-  // kMaxQueuedFrames frames are already queued; otherwise takes the processor's analysisInput() and
-  // queues one pool task for the frame (passthrough, proc nullptr, makes an empty result).
-  void analyzeFrame(const FrameStamp &stamp, ICVProcessor *proc);
+  // kMaxQueuedFrames frames are already queued; otherwise takes each running processor's
+  // analysisInput() and queues one pool task for the frame (passthrough, an empty list, makes an
+  // empty result).
+  void analyzeFrame(const FrameStamp &stamp, const std::vector<ICVProcessor *> &running);
 
   // On the thread that made the result: the geometry callback (for display), then the tracking
   // gate.
@@ -138,24 +143,31 @@ protected:
   // Every available strategy.
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
   std::vector<std::string> m_processor_keys; // parallel to m_processors
-  // Written by /cv/use/preprocess on whichever thread sets it; read by the camera thread and the
-  // GUI.
-  std::atomic<ICVProcessor*> m_active_processor{nullptr};
-  // Processor change count: bumped by a real processor change (selectProcessor).
+  // Processor change count: bumped by a real processor change (selectProcessors).
   std::atomic<uint64_t> m_n_processor_changes{1};
-  // Makes (m_n_processor_changes, m_n_tracking_restarts, m_active_processor) change and be read
-  // together, so a frame's processor change count, tracking restart count and processor always
-  // belong together. The atomics stay atomic because the GUI and CueRunner read them lock-free.
+  // Makes (m_n_processor_changes, m_n_tracking_restarts, m_running) change and be read together,
+  // so a frame's processor change count, tracking restart count and processors always belong
+  // together. The atomics stay atomic because the GUI and CueRunner read them lock-free.
   // Lock order: m_process_lock -> m_select_lock; nothing takes m_process_lock while holding this.
-  std::mutex m_select_lock;
+  mutable std::mutex m_select_lock;
+  // The processors that run on each frame, in order; the first finds the contours. Empty =
+  // passthrough. Guarded by m_select_lock.
+  std::vector<ICVProcessor *> m_running;
   // Tracking restart count: bumped by a real processor change and by /cv/track/reset. Guarded by
   // m_select_lock. A frame tracked after a restart starts from empty history (ContourSet::track).
   uint64_t m_n_tracking_restarts = 1;
-  void selectProcessor(int index, ICVProcessor* proc);
+  // /cv/process: parses the names, refuses a list that cannot run (red line, the running ones
+  // stay), then selectProcessors.
+  void setProcess(const std::string &names);
+  void selectProcessors(std::vector<ICVProcessor *> running);
+  // Every processor's layers, in list order; of two with one name, the first.
+  static std::vector<StatLayer> statLayers(const std::vector<ICVProcessor::AnalysisInput> &inputs,
+                                           int color_mode);
 
   // Per-contour work (ContourSet::measureShapes).
   ThreadPool m_contour_thread_pool{8};
-  // The active processor's contours: finds, measures and tracks them. Its parameters are /cv/*.
+  // The first running processor's contours: finds, measures and tracks them. Its parameters are
+  // /cv/*.
   ContourSet m_contours{m_contour_thread_pool};
 
   // Analyses finish in any order; this runs tracking + the mapping callback one at a time, in
@@ -173,11 +185,6 @@ protected:
   // thread.
   std::atomic<int> m_color_mode{2}; // Lab
 
-  // Mode Selection
-  // Index into m_processors, -1 = "none" (passthrough). Stored under m_select_lock with
-  // m_active_processor, so two selections at once leave both naming the same processor.
-  std::atomic<int> m_use_preprocess{0};
-
   std::atomic<bool> m_shutting_down{false};
 
 private:
@@ -194,7 +201,7 @@ private:
   CvTexSet m_textures_back, m_textures_front;
   std::set<std::string> m_textures_in_use;
   std::mutex m_textures_in_use_lock;
-  ICVProcessor *m_last_proc = nullptr; // only under m_process_lock
+  std::vector<ICVProcessor *> m_last_running; // only under m_process_lock
   std::optional<std::chrono::system_clock::time_point> m_prev_frame_time; // only under m_process_lock
   // src_color_sized, sob removed (handled by Processor internally)
 

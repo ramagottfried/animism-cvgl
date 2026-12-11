@@ -16,7 +16,7 @@ function cue.init(outputBundle, stateBundle, pieceTime)
     prevTime = pieceTime
     print("Minimal Test Cue Initialized 2.")
     outputBundle:set({
-        ["/cv/use/preprocess"] = "basic",
+        ["/cv/process"] = "basic",
         ["/cv/basic/gauss/sigma"] = 5,  -- smaller blur to preserve edges
         ["/cv/basic/thresh"] = 100,
         ["/gl/layer/1/enable"] = 1,

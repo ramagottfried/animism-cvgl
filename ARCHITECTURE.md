@@ -133,22 +133,24 @@ To prevent heavy CV analysis from blocking the main render loop (and camera driv
  |
  +-> [processFrame()] -> cacheCameraFrame(), then CVPipeline::processFrame (try-lock on m_process_lock)
       |
-      +-> [Preprocess] (reset the processor if it is not the last one run; resize; `ICVProcessor::run`) -> the in-use CV texes (`mask`, `display`, ...), moved into the back `CvTexSet` with the frame
+      +-> [Preprocess] (resize; then each running processor in list order: reset it if it did not run on the last frame, `ICVProcessor::run`) -> the first one's in-use CV textures (`mask`, `display`, ...), moved into the back `CvTexSet` with the frame
       |
       +-> [analyzeFrame()] (still under m_process_lock; drops the frame when shutting down or when
            |               kMaxQueuedFrames frames are already queued)
            |
-           +-> [proc->analysisInput()] -> the processor hands over its buffers (Zero-Copy move);
-           |                              passthrough hands over nothing
+           +-> [analysisInput() of each running processor] -> it hands over its buffers (Zero-Copy
+           |                              move); passthrough hands over nothing
            |
            +-> [ThreadPool Enqueue] -> ONE pool task per frame, passthrough included; returns immediately
                           |
                           v
                 [Analysis thread (pool)]
                   |
-                  +-> [m_contours.analyzeContours()] (Find Contours, hulls; passthrough: empty data)
+                  +-> [m_contours.analyzeContours()] (Find Contours in the first processor's image,
+                  |                                   hulls; passthrough: empty data)
                   |
-                  +-> [ContourSet::measureStats(input.layers())] -> per-contour pixel stats
+                  +-> [ContourSet::measureStats(statLayers(inputs))] -> per-contour pixel stats, over
+                  |                                   every running processor's layers
                   |
                   +-> [stampResult] -> the FrameStamp: frame_time, n_processor_changes,
                   |                    n_tracking_restarts, frame_interval, aspect
@@ -190,7 +192,15 @@ the named images (`StatLayer`s) the contours' pixel stats are measured over. Pro
 layers are "color channels + focus layers of one image" return `colorLayers(image, color_mode)`,
 where `color_mode` is the pipeline's one `/cv/color_mode`;
 Canny adds its edge image, DenseFlow its flow layers (masked by its motion mask, so a still interior
-does not dilute them), TextureSynthesis its threshold. Everything after that is `ContourSet`
+does not dilute them) and `moving` (that mask as 0 and 1), TextureSynthesis its threshold.
+
+With several processors running (§3d), the first one's threshold image is the one searched, and
+`CVPipeline::statLayers` joins all their layers in list order, keeping the first of two with one
+name. Nothing is matched between them: every processor sees the same resized frame, so a contour
+from one covers the same pixels in another's layers. TextureSynthesis's images are its model's size,
+so it runs alone (`ICVProcessor::runsAlone`).
+
+Everything after that is `ContourSet`
 (`src/cv/ContourSet.hpp`, `CVPipeline::m_contours`): `analyzeContours` finds the contours,
 `measureStats` measures each one filled over every layer (a layer with a mask counts only the masked
 pixels; a contour inside another counts for both), `measureShapes` measures the shape, and `track` follows the contours from frame to frame.
@@ -199,10 +209,10 @@ pixels; a contour inside another counts for both), `measureShapes` measures the 
 empty input and must leave the processor's other buffers untouched, so a skipped frame costs
 nothing.
 
-**The tracking restart count.** Tracking history lives in the `ContourSet`, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `CVPipeline` keeps `m_n_tracking_restarts`, bumped by a real processor change (in `selectProcessor`, beside `m_n_processor_changes`) and by `/cv/track/reset` (which empties nothing itself); `CVPipeline::processFrame` stamps it on each analysis as `AnalysisData::n_tracking_restarts`. The history carries the count of the frame it was made from, so `ContourSet::track`, which the gate runs one frame at a time, empties it when a frame's count differs: the first frame after a restart is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes the processor change count, tracking restart count and processor change together and be read together in `CVPipeline::processFrame`: with three separate atomics no load order makes the triple consistent, and a frame stamped with an old tracking restart count but a new processor change count (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_process_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
+**The tracking restart count.** Tracking history lives in the `ContourSet`, so a processor switch or `/cv/track/reset` must start it afresh without racing frames in flight. `CVPipeline` keeps `m_n_tracking_restarts`, bumped by a change of the first processor (in `selectProcessors`, beside `m_n_processor_changes`) and by `/cv/track/reset` (which empties nothing itself); `CVPipeline::processFrame` stamps it on each analysis as `AnalysisData::n_tracking_restarts`. The history carries the count of the frame it was made from, so `ContourSet::track`, which the gate runs one frame at a time, empties it when a frame's count differs: the first frame after a restart is tracked against empty history (all note-ons, no note-offs). `m_select_lock` makes the processor change count, tracking restart count and list of processors change together and be read together in `CVPipeline::processFrame`: without it no load order makes the three consistent, and a frame stamped with an old tracking restart count but a new processor change count (or the reverse) would let a cue see one frame tracked against stale history. Lock order is `m_process_lock` then `m_select_lock`. `CueRunner::frameDataToLua` closes what the cue left open (§2f).
 
 ### b. Thread Safety Strategy
-The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_process_lock` by `CVPipeline::processFrame`, and by `selectProcessor` and `/cv/track/reset`) keeps a frame's processor change count, tracking restart count and processor consistent. A fourth stage, `NewestGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
+The system uses a "Three-Lock" strategy to manage concurrency between the Camera Driver, Main Thread, and Worker Threads; a small `m_select_lock` (taken inside `m_process_lock` by `CVPipeline::processFrame`, and by `selectProcessors`, `isRunning`, `processNames` and `/cv/track/reset`) keeps a frame's processor change count, tracking restart count and processors consistent. A fourth stage, `NewestGate`, orders tracking and the mapping callback (see the pipeline above); it is not a lock the other threads wait on.
 
 1.  **`m_process_lock` (The Gatekeeper):**
     *   **Scope:** `CVPipeline::processFrame()`
@@ -240,12 +250,16 @@ To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) where
 `CVPipeline`'s constructor builds every processor at boot, each under a short key (`basic`, `difference`,
 `canny`, `denseflow`, `texturesynthesis`, `graphseg`, `seeds`, `textureenergy`). Building them all up
 front means switching mid-performance never stalls on construction, e.g. the ONNX model load.
-`/cv/use/preprocess` selects one by key, or `"none"` for passthrough; an unknown key prints the known
-ones and leaves the active processor unchanged. The list order only sets the GUI dropdown, so a cue's
-choice survives reordering or adding processors.
+`/cv/process` lists the ones to run by key, separated by spaces (`"basic denseflow"`), or `"none"` for
+passthrough. The first finds the contours and publishes the CV textures; every one's layers are
+measured over those contours. They run one after another on the camera thread. A list that cannot run
+(an unknown key, `none` with others, `texturesynthesis` with others) prints why and leaves the
+running ones as they were. The order the processors are built in only sets the GUI dropdown, so a
+cue's choice survives reordering or adding processors.
 
-A real change (not re-selecting the current processor) bumps `CVPipeline::processorChangeCount()` and the tracking restart count (§3a).
-`CVPipeline::processFrame` reads the change count, restart count and processor together under `m_select_lock`, hands the processor to both `preprocess`
+Changing the first processor bumps `CVPipeline::processorChangeCount()` and the tracking restart count (§3a);
+changing only the others does not, since the contours are the same ones.
+`CVPipeline::processFrame` reads the change count, restart count and list of processors together under `m_select_lock`, hands the list to both `preprocess`
 and `analyzeFrame`, and stamps the counts on the result (`AnalysisData::n_processor_changes`);
 the GL thread treats geometry whose change count is not the current one (`CVPipeline::processorChanged`) as outdated, clearing it at the next draw and
 dropping it until the new processor's first result, and `CueRunner` skips such a frame's tick
@@ -275,7 +289,7 @@ ImGui panel and the printed API listing all read:
  |
  +--> "Main"            <- MainProcess::mainParameters()  (/video/source, /anim/black, /cv/resize, ...)
  +--> "CV Analysis"     <- CVPipeline::getParameters()        (/cv/track_radius, /cv/min_size, ...)
- +--> "CV Analysis"     <- each processor's getParameters(), visible only while it is active
+ +--> "CV Analysis"     <- each processor's getParameters(), visible only while it runs
  +--> "Scene / Shaders" <- Scene::getParameters()
        |
        +--> for each Drawable in m_drawables:
@@ -289,7 +303,7 @@ ImGui panel and the printed API listing all read:
 Sections sharing a name are drawn under one GUI header. Parameters sharing an address all receive
 a message to it, whether their section is visible or not. No `/cv/` address is shared: each
 processor's are under its own name (`/cv/basic/thresh`, `/cv/denseflow/thresh`), so a message sets
-that processor whether or not it is the active one.
+that processor whether or not it is running.
 
 **Result:** A single O(1) lookup (`m_params.handlers(address)`) dispatches any OSC address.
 

@@ -66,7 +66,7 @@ public:
  * API listing all read this one list.
  *
  * Parameters are grouped into sections. Several sections may share a `name`: the GUI shows them
- * under one header, which is how the active CV processor's parameters appear beside the shared
+ * under one header, which is how the running CV processors' parameters appear beside the shared
  * CV ones. Several parameters may share an address: a message to it reaches all of them, hidden
  * sections included.
  */

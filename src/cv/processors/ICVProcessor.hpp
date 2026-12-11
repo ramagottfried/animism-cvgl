@@ -39,6 +39,12 @@ public:
     virtual void reset() {}
 
     /**
+     * @brief True when /cv/process refuses this processor beside others: its image is not the
+     * camera frame's size, so its layers fit no other processor's contours.
+     */
+    virtual bool runsAlone() const { return false; }
+
+    /**
      * @brief The textures this processor may publish besides "mask" (names without "cv_").
      */
     virtual std::vector<std::string> texNames() const { return {"display"}; }

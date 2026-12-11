@@ -200,7 +200,7 @@ private:
     const class ParameterRegistry* m_registry = nullptr;
 
 
-    // CV Reference for Active Processor Access
+    // CV Reference for the running processors
     class CVPipeline* m_cv = nullptr;
     
     std::function<void()> m_custom_config_draw;

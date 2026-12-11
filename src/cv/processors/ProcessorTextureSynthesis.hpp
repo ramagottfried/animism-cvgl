@@ -99,6 +99,8 @@ public:
         };
     }
 
+    bool runsAlone() const override { return true; }
+
 private:
     AnalysisInput analysisInput() override;
     cv::dnn::Net m_net;

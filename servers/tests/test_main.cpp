@@ -4415,7 +4415,7 @@ static bool test_cv_textures()
   auto choose = [](CVPipeline &eng, const std::string &key)
   {
     for (auto &p : eng.getStrategyParams())
-      if (p.address == "/cv/use/preprocess")
+      if (p.address == "/cv/process")
       {
         OSCAtomVector av;
         av.appendValue(key);
@@ -4826,7 +4826,7 @@ static bool test_cv_tracking_restarts()
   auto choose = [&eng](const std::string &key)
   {
     for (auto &p : eng.getStrategyParams())
-      if (p.address == "/cv/use/preprocess")
+      if (p.address == "/cv/process")
       {
         OSCAtomVector av;
         av.appendValue(key);
@@ -5088,7 +5088,7 @@ static bool test_cv_frame_stamps()
     auto choose = [&eng](const std::string &key)
     {
       for (auto &p : eng.getStrategyParams())
-        if (p.address == "/cv/use/preprocess")
+        if (p.address == "/cv/process")
         {
           OSCAtomVector av;
           av.appendValue(key);
@@ -5178,6 +5178,56 @@ static bool test_cv_frame_stamps()
            "frame_time " + std::to_string(ft) + " interval " + std::to_string(fi) + " aspect " +
                std::to_string(as));
   }
+  return ok;
+}
+
+// Lua: layer_stat_mean/var/max by name and by index on a hand-built AnalysisData.
+static bool test_lua_layer_stats()
+{
+  std::cout << "\n--- Testing Lua layer stats by name ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  SuperColliderManager scm;
+  CueRunner runner(&scm, {"fixtures/layer_stats/?.lua"}, "fixtures/layer_stats/", "",
+                   "set-cue-order", 0, 0, {});
+  MapOSC go;
+  go.addMessage("/cue", 1);
+  runner.oscToLua(go);
+
+  AnalysisData d;
+  d.ncontours = 1;
+  d.layer_names = {"a", "flow_x"};
+  d.pix_channel_stats.assign(1, std::vector<PixStats>(2));
+  d.pix_channel_stats[0][0].mean = 0.5;
+  d.pix_channel_stats[0][1].mean = 0.25;
+  d.pix_channel_stats[0][1].variance = 0.125;
+  d.pix_channel_stats[0][1].max = 0.75;
+  MapOSC out;
+  runner.frameDataToLua(d, out);
+  auto read = [&](const char *address) -> double
+  { return out.addressExists(address) ? out.at(address).get<float>(0) : -1; };
+  auto near = [](double x, double want) { return std::abs(x - want) < 1e-6; };
+  const double mn = read("/mean_name"), mi = read("/mean_index"), mf = read("/mean_first"),
+               mm = read("/mean_missing");
+  report("1 mean: by name, by index, first layer, a name that is not there",
+         near(mn, 0.25) && near(mi, 0.25) && near(mf, 0.5) && near(mm, 0),
+         "name " + std::to_string(mn) + " index " + std::to_string(mi) + " first " +
+             std::to_string(mf) + " missing " + std::to_string(mm));
+  const double vn = read("/var_name"), vi = read("/var_index"), vm = read("/var_missing");
+  report("2 var: by name, by index, a name that is not there",
+         near(vn, 0.125) && near(vi, 0.125) && near(vm, 0),
+         "name " + std::to_string(vn) + " index " + std::to_string(vi) + " missing " +
+             std::to_string(vm));
+  const double xn = read("/max_name"), xi = read("/max_index"), xm = read("/max_missing");
+  report("3 max: by name, by index, a name that is not there",
+         near(xn, 0.75) && near(xi, 0.75) && near(xm, 0),
+         "name " + std::to_string(xn) + " index " + std::to_string(xi) + " missing " +
+             std::to_string(xm));
   return ok;
 }
 
@@ -5375,7 +5425,7 @@ static bool test_cv_stats_layers()
   auto choose = [&](const std::string &key)
   {
     for (auto &p : eng.getStrategyParams())
-      if (p.address == "/cv/use/preprocess")
+      if (p.address == "/cv/process")
       {
         OSCAtomVector av;
         av.appendValue(key);
@@ -5417,6 +5467,7 @@ static bool test_cv_stats_layers()
     // no blur: a one-pixel edge stays above the threshold
     setParam(processorParams("canny"), "/cv/canny/gauss/sigma", 0);
     setParam(eng.getParameters(), "/cv/parents_only", 1);
+    setParam(eng.getParameters(), "/cv/color_mode", 0);
     cv::Mat frame(200, 200, CV_8UC3, cv::Scalar(0, 0, 0));
     cv::rectangle(frame, cv::Point(60, 60), cv::Point(140, 140), cv::Scalar(0, 0, 255), cv::FILLED);
     const bool have = step(frame);
@@ -5435,6 +5486,12 @@ static bool test_cv_stats_layers()
                  : "contours " + std::to_string(got.ncontours));
     report("1c canny: focus above 0", big >= 0 && got.focus(big) > 0,
            big >= 0 ? std::to_string(got.focus(big)) : "no contour");
+    // The color layers follow /cv/color_mode: Lab names them l a b.
+    setParam(eng.getParameters(), "/cv/color_mode", 2);
+    const bool haveLab = step(frame);
+    const std::vector<std::string> wantLab{"l", "a", "b", "edge_strength", "intensity", "edge"};
+    report("1d canny: color mode 2 names the layers l a b", haveLab && got.layer_names == wantLab,
+           haveLab ? join(got.layer_names) : "no result");
   }
   {
     choose("seeds");
@@ -5464,6 +5521,286 @@ static bool test_cv_stats_layers()
 
   eng.stop();
   eng.shutdownWorkers();
+  return ok;
+}
+
+// /cv/process with several processors: Basic's contours measured over DenseFlow's layers too,
+// through CVPipeline::processFrame.
+static bool test_cv_process_list()
+{
+  std::cout << "\n--- Testing /cv/process: several processors through the pipeline ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto join = [](const std::vector<std::string> &v)
+  {
+    std::string out;
+    for (auto &n : v)
+      out += n + " ";
+    return out;
+  };
+
+  // A dim textured background and a bright textured square, from a seeded generator, blurred.
+  const int W = 320, H = 240, SQ = 80, X0 = 120, Y0 = 80;
+  cv::Mat background(H, W, CV_8UC3), square(SQ, SQ, CV_8UC3);
+  {
+    cv::RNG rng(1234);
+    rng.fill(background, cv::RNG::UNIFORM, cv::Scalar::all(10), cv::Scalar::all(61));
+    rng.fill(square, cv::RNG::UNIFORM, cv::Scalar::all(150), cv::Scalar::all(241));
+  }
+  auto frameAt = [&](int dx)
+  {
+    cv::Mat f = background.clone();
+    square.copyTo(f(cv::Rect(X0 + dx, Y0, SQ, SQ)));
+    cv::GaussianBlur(f, f, cv::Size(0, 0), 1.5);
+    return f;
+  };
+
+  // The mutex, condition and results are declared before the pipeline, so they outlive its threads.
+  struct Rig
+  {
+    std::mutex mu;
+    std::condition_variable cvar;
+    std::vector<AnalysisData> results;
+    CVPipeline eng;
+    AnalysisData got;
+    Rig()
+    {
+      eng.setMappingCallback(
+          [this](AnalysisData d)
+          {
+            std::lock_guard<std::mutex> lk(mu);
+            results.push_back(std::move(d));
+            cvar.notify_all();
+          });
+    }
+    ~Rig()
+    {
+      eng.stop();
+      eng.shutdownWorkers();
+    }
+    void set(const std::string &address, const std::string &value, bool processor = false)
+    {
+      std::vector<Parameter> params = eng.getStrategyParams();
+      if (address != "/cv/process")
+      {
+        params = eng.getParameters();
+        if (processor)
+          for (auto &proc : eng.getProcessors())
+            for (auto &p : proc->getParameters())
+              params.push_back(p);
+      }
+      for (auto &p : params)
+        if (p.address == address)
+        {
+          OSCAtomVector av;
+          if (address == "/cv/process")
+            av.appendValue(value);
+          else
+            av.appendValue(std::stof(value));
+          p.set(av);
+          return;
+        }
+      assert(false);
+    }
+    std::string get()
+    {
+      for (auto &p : eng.getStrategyParams())
+        if (p.address == "/cv/process")
+          return std::get<std::string>(p.get());
+      assert(false);
+      return "";
+    }
+    ICVProcessor *proc(const std::string &key)
+    {
+      const auto &keys = eng.getProcessorKeys();
+      for (size_t i = 0; i < keys.size(); ++i)
+        if (keys[i] == key)
+          return eng.getProcessors()[i].get();
+      assert(false);
+      return nullptr;
+    }
+    // One frame, then its result (5 s bound); false if none came.
+    bool step(const cv::Mat &bgr)
+    {
+      size_t before;
+      {
+        std::lock_guard<std::mutex> lk(mu);
+        before = results.size();
+      }
+      if (!eng.processFrame(bgr.getUMat(cv::ACCESS_READ).clone(), 0,
+                            std::chrono::system_clock::now(), true))
+        return false;
+      std::unique_lock<std::mutex> lk(mu);
+      if (!cvar.wait_for(lk, std::chrono::seconds(5), [&] { return results.size() > before; }))
+        return false;
+      got = results.back();
+      return true;
+    }
+    // The largest contour of the last result, -1 if none.
+    int biggest() const
+    {
+      int big = -1;
+      for (size_t i = 0; i < got.ncontours; ++i)
+        if (big < 0 || got.contour_area(i) > got.contour_area(big))
+          big = (int)i;
+      return big;
+    }
+    // The mean of a layer over the contour, NaN when there is no such layer or contour.
+    double mean(const char *layer, int contour) const
+    {
+      auto it = std::find(got.layer_names.begin(), got.layer_names.end(), layer);
+      if (contour < 0 || it == got.layer_names.end() ||
+          got.pix_channel_stats.size() <= (size_t)contour)
+        return std::nan("");
+      const size_t l = it - got.layer_names.begin();
+      if (got.pix_channel_stats[contour].size() <= l)
+        return std::nan("");
+      return got.pix_channel_stats[contour][l].mean;
+    }
+  };
+
+  const std::vector<std::string> bothNames{"l",         "a",         "b",    "edge_strength",
+                                           "intensity", "flow_x",    "flow_y", "magnitude",
+                                           "divergence", "curl",     "moving"};
+
+  {
+    Rig r;
+    const uint64_t c0 = r.eng.processorChangeCount();
+    ICVProcessor *basic = r.proc("basic"), *flow = r.proc("denseflow");
+    r.set("/cv/process", "basic denseflow");
+    report("1a list: basic denseflow, same first processor",
+           r.get() == "basic denseflow" && r.eng.processorChangeCount() == c0 &&
+               r.eng.isRunning(basic) && r.eng.isRunning(flow),
+           "reads \"" + r.get() + "\", changes " + std::to_string(r.eng.processorChangeCount() - c0));
+    r.set("/cv/process", " denseflow  basic denseflow ");
+    report("1b list: spaces and a repeat", r.get() == "denseflow basic" &&
+                                               r.eng.processorChangeCount() == c0 + 1,
+           "reads \"" + r.get() + "\", changes " + std::to_string(r.eng.processorChangeCount() - c0));
+    for (const char *bad : {"basic nosuch", "none basic", "basic texturesynthesis"})
+    {
+      r.set("/cv/process", bad);
+      report((std::string("1c list refused: ") + bad).c_str(),
+             r.get() == "denseflow basic" && r.eng.processorChangeCount() == c0 + 1,
+             "reads \"" + r.get() + "\", changes " + std::to_string(r.eng.processorChangeCount() - c0));
+    }
+    r.set("/cv/process", "texturesynthesis");
+    report("1d list: texturesynthesis alone", r.get() == "texturesynthesis" &&
+                                                  r.eng.isRunning(r.proc("texturesynthesis")) &&
+                                                  !r.eng.isRunning(basic),
+           "reads \"" + r.get() + "\"");
+    r.set("/cv/process", "");
+    report("1e list: empty is none", r.get() == "none" && !r.eng.isRunning(basic),
+           "reads \"" + r.get() + "\"");
+  }
+
+  {
+    Rig r;
+    r.set("/cv/denseflow/thresh", "1", true);
+    r.set("/cv/process", "basic denseflow");
+    const bool have = r.step(frameAt(0));
+    const int big = have ? r.biggest() : -1;
+    report("2a first frame: layers", have && r.got.layer_names == bothNames,
+           have ? join(r.got.layer_names) : "no result");
+    const double fx = r.mean("flow_x", big), mv = r.mean("moving", big);
+    report("2b first frame: the square's flow_x and moving are 0", big >= 0 && fx == 0 && mv == 0,
+           "contours " + std::to_string(have ? r.got.ncontours : 0) + ", flow_x " +
+               std::to_string(fx) + ", moving " + std::to_string(mv));
+
+    const bool have2 = r.step(frameAt(6));
+    const int big2 = have2 ? r.biggest() : -1;
+    const double fx2 = r.mean("flow_x", big2), mv2 = r.mean("moving", big2);
+    const double area2 = big2 >= 0 ? r.got.contour_area(big2) : -1;
+    const double want = 6.0 / W;
+    report("3a moved 6 px right: flow_x is 6/320 within 15%", std::abs(fx2 - want) < 0.15 * want,
+           "flow_x " + std::to_string(fx2) + ", expected " + std::to_string(want));
+    report("3b moved 6 px right: moving over 0.9", mv2 > 0.9, "moving " + std::to_string(mv2));
+
+    Rig alone;
+    alone.set("/cv/process", "basic");
+    alone.step(frameAt(0));
+    const bool haveAlone = alone.step(frameAt(6));
+    const int bigAlone = haveAlone ? alone.biggest() : -1;
+    const double areaAlone = bigAlone >= 0 ? alone.got.contour_area(bigAlone) : -2;
+    report("3c moved 6 px right: area is what basic alone gives", area2 > 0 && area2 == areaAlone,
+           "both " + std::to_string(area2) + ", basic alone " + std::to_string(areaAlone));
+
+    const bool have3 = r.step(frameAt(6));
+    const int big3 = have3 ? r.biggest() : -1;
+    const double fx3 = r.mean("flow_x", big3), mv3 = r.mean("moving", big3);
+    report("4 the same frame again: flow_x and moving are 0", big3 >= 0 && fx3 == 0 && mv3 == 0,
+           "flow_x " + std::to_string(fx3) + ", moving " + std::to_string(mv3));
+  }
+
+  {
+    Rig r;
+    r.set("/cv/process", "denseflow basic");
+    const bool have = r.step(frameAt(0));
+    const std::vector<std::string> &n = r.got.layer_names;
+    std::set<std::string> unique(n.begin(), n.end());
+    const bool shape = have && n.size() >= 4 && n.front() == "flow_x" &&
+                       std::vector<std::string>(n.end() - 3, n.end()) ==
+                           std::vector<std::string>{"l", "a", "b"} &&
+                       unique.size() == n.size();
+    report("5 denseflow basic: flow first, l a b last, none twice", shape,
+           have ? join(n) : "no result");
+  }
+
+  {
+    auto textures = [&](const char *list)
+    {
+      Rig r;
+      r.set("/cv/process", list);
+      r.eng.setTexturesInUse({"mask", "display"});
+      r.eng.processFrame(frameAt(0).getUMat(cv::ACCESS_READ).clone(), 0,
+                         std::chrono::system_clock::now(), false);
+      r.eng.swapFrameBuffers();
+      std::map<std::string, cv::Mat> out;
+      for (auto &[name, img] : r.eng.displayTextures().textures)
+        out[name] = img.getMat(cv::ACCESS_READ).clone();
+      return out;
+    };
+    auto a = textures("basic denseflow"), b = textures("basic");
+    bool same = !a.empty() && a.size() == b.size();
+    for (auto &[name, img] : a)
+      same = same && b.count(name) && cv::norm(img, b[name], cv::NORM_INF) == 0;
+    report("6 textures: basic denseflow publishes what basic does", same,
+           std::to_string(a.size()) + " vs " + std::to_string(b.size()) + " textures");
+  }
+
+  {
+    Rig r;
+    r.set("/cv/process", "basic denseflow");
+    const bool have = r.step(frameAt(0));
+    // An unanalysed frame leaves DenseFlow's flow behind at the old size.
+    const bool taken = r.eng.processFrame(frameAt(3).getUMat(cv::ACCESS_READ).clone(), 0,
+                                          std::chrono::system_clock::now(), false);
+    r.eng.resizeFactor() = 0.5f;
+    const bool have2 = r.step(frameAt(3));
+    bool stats = have2 && r.got.ncontours > 0 && r.got.pix_channel_stats.size() == r.got.ncontours;
+    for (size_t i = 0; stats && i < r.got.ncontours; ++i)
+      stats = r.got.pix_channel_stats[i].size() == r.got.layer_names.size() &&
+              !r.got.layer_names.empty();
+    report("7 a size change after an unanalysed frame: the contours have stats",
+           have && taken && stats,
+           "contours " + std::to_string(have2 ? r.got.ncontours : 0) + ", stat rows " +
+               std::to_string(have2 ? r.got.pix_channel_stats.size() : 0) + ", layers " +
+               std::to_string(have2 ? r.got.layer_names.size() : 0));
+  }
+
+  {
+    Rig r;
+    r.set("/cv/process", "none");
+    const bool have = r.step(frameAt(0));
+    report("8 none: a result with no layers",
+           have && r.got.layer_names.empty() && r.got.ncontours == 0,
+           "layers " + std::to_string(r.got.layer_names.size()) + ", contours " +
+               std::to_string(r.got.ncontours));
+  }
   return ok;
 }
 
@@ -5807,7 +6144,7 @@ static bool test_osc_namespace_cv()
   report("1 every address CVPipeline and its processors register starts with /cv/",
          !all.empty() && bad.empty(), bad.empty() ? std::to_string(all.size()) + " addresses"
                                                   : "outside /cv/:" + bad);
-  report("2 a processor's addresses start with /cv/<its /cv/use/preprocess name>/", notOwn.empty(),
+  report("2 a processor's addresses start with /cv/<its /cv/process name>/", notOwn.empty(),
          notOwn.empty() ? "all" : notOwn);
   std::map<std::string, int> n_declared;
   for (const auto &p : all)
@@ -9009,8 +9346,10 @@ int main()
   all_tests_passed &= test_cv_tracker_recycled_id(); // a recycled contour id starts fresh
   all_tests_passed &= test_cv_tracking_restarts(); // processor change or reset closes open ids
   all_tests_passed &= test_cv_frame_stamps(); // frame_interval / aspect / frame_time stamps
+  all_tests_passed &= test_lua_layer_stats(); // layer_stat_* by name and by index
   all_tests_passed &= test_newest_gate(); // CV tracking stage: one at a time, newest wins
   all_tests_passed &= test_cv_stats_layers(); // Canny's and SEEDS's layers through the pipeline
+  all_tests_passed &= test_cv_process_list(); // /cv/process: several processors, one result
   all_tests_passed &= test_cv_shutdown(); // shutdownWorkers with frames queued: all measured
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)

@@ -59,9 +59,9 @@ ICVProcessor::AnalysisInput ProcessorCanny::analysisInput()
     cv::UMat color = std::move(m_resized);
     cv::UMat edge = std::move(m_edge_output);
 
-    return {std::move(m_threshold_output), [color, edge](int)
+    return {std::move(m_threshold_output), [color, edge](int color_mode)
     {
-        auto layers = colorLayers(color, 0);
+        auto layers = colorLayers(color, color_mode);
         if (!layers.empty() && !edge.empty()) layers.push_back({"edge", edge, {}});
         return layers;
     }};

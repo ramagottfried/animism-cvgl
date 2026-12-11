@@ -10,7 +10,7 @@
 #include "utils/ThreadPool.hpp"
 
 // The contours of one image: finds them, measures them, and tracks them from frame to frame.
-// CVPipeline has one, for the active processor.
+// CVPipeline has one, for the first running processor.
 //
 // Threads: analyzeContours and measureStats run on several analysis threads at once, a frame each.
 // measureShapes and track run one frame at a time, in frame order (CVPipeline's NewestGate).

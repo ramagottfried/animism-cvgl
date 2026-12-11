@@ -535,7 +535,7 @@ what matters most when making changes:
   that OSC dispatch (O(1) by address), the ImGui panel and the printed API listing all read. At boot `lua_core` also writes the project's `osc_types.lua` (an `OscAddress` alias for editor completion) from it, only when the text changed.
 
 ### CV threading model (see `ARCHITECTURE.md` §3)
-CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor change count, tracking restart count and processor one consistent triple):
+CV analysis runs off the camera/main thread on a `ThreadPool` to hit 1080p@60fps. Three locks (plus `m_select_lock`, which makes a frame's processor change count, tracking restart count and processors one consistent triple):
 `m_process_lock` (private to `CVPipeline::processFrame`; try_to_lock gatekeeper — only one camera's frame processed at a time, others
 dropped), `m_frame_lock` (front/back buffer swap for tear-free display), a `SwapBuffer`
 (`src/utils/SwapBuffer.hpp`; hands a worker thread's results to the GL thread). Tracking and the cue's
@@ -550,7 +550,8 @@ CV processors (`src/cv/processors/`, `ICVProcessor` base) are the pluggable anal
 `ProcessorTextureSynthesis` runs a MobileNetV3 ONNX model (`models/mobilenet_v3_features.onnx`,
 exported via `scripts/export_mobilenet.py`) for texture/channel-based segmentation.
 A processor only makes images: the one contours are found in, and the layers their pixel stats are
-measured over. `ContourSet` (`src/cv/ContourSet.hpp`) finds, measures and tracks the contours.
+measured over. `/cv/process` lists the ones to run (`"basic denseflow"`): the first finds the
+contours, every one's layers are measured over them. `ContourSet` (`src/cv/ContourSet.hpp`) finds, measures and tracks the contours.
 
 ### C++ ↔ Lua bridge (`src/lua/ffi/`)
 Despite the folder name, this is the **Lua C API, not LuaJIT FFI** — there is no `ffi.cdef`

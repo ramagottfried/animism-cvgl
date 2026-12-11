@@ -79,7 +79,10 @@ void ProcessorDenseFlow::process(const UMat& input, UMat& output) {
     // Also catches a resolution change.
     if (m_prev_frame.empty() || m_prev_frame.size() != flow_input.size()) {
         m_prev_frame = flow_input.clone();
-        // No flow on the first frame or after a size change.
+        // No frame to compare with: no motion. The flow is there, as zeros, because another
+        // processor may find contours in this frame.
+        m_flow = cv::UMat::zeros(flow_input.size(), CV_32FC2);
+        m_gray = gray;
         output = UMat::zeros(flow_input.size(), CV_8U);
         m_display_output = output;
         m_threshold_output = output;
@@ -126,13 +129,15 @@ ICVProcessor::AnalysisInput ProcessorDenseFlow::analysisInput()
 
     return {std::move(m_threshold_output), [flow, gray, moving](int)
     {
-        std::vector<StatLayer> layers;
-        if (flow.empty()) return layers;
         // The five flow layers average over the moving pixels only; the focus layers over the
         // whole contour.
-        layers = computeFlowLayers(flow);
+        std::vector<StatLayer> layers = computeFlowLayers(flow);
         for (auto &l : layers) l.mask = moving;
-        if (!gray.empty()) appendFocusLayers(gray, layers);
+        // The motion mask as 0 and 1, so its mean is the share of the contour's pixels that move.
+        cv::UMat share;
+        cv::threshold(moving, share, 0, 1, cv::THRESH_BINARY);
+        layers.push_back({"moving", share, {}});
+        appendFocusLayers(gray, layers);
         return layers;
     }};
 }

@@ -8,6 +8,34 @@ static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
     return *static_cast<const AnalysisData**>(userdata);
 }
 
+// layer_stat_*(layer, contour): one stat of a layer over a contour (both 1-based). The layer is a
+// name or an index; 0 for a layer or contour that is not there.
+static int layer_stat(lua_State* L, double PixStats::*stat) {
+    const AnalysisData* data = check_analysis_data(L);
+    int l_idx = -1;
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        if (data) {
+            const std::string name = lua_tostring(L, 2);
+            for (size_t i = 0; i < data->layer_names.size(); ++i) {
+                if (data->layer_names[i] == name) {
+                    l_idx = (int)i;
+                    break;
+                }
+            }
+        }
+    } else {
+        l_idx = luaL_checkinteger(L, 2) - 1;
+    }
+    int c_idx = luaL_checkinteger(L, 3) - 1;
+    double val = 0;
+    if (data && c_idx >= 0 && c_idx < data->ncontours && c_idx < data->pix_channel_stats.size() &&
+        l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
+        val = data->pix_channel_stats[c_idx][l_idx].*stat;
+    }
+    lua_pushnumber(L, val);
+    return 1;
+}
+
 // Special case for get_num_contours, which takes no contour_idx argument.
 static int l_analysis_num_contours(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L);
@@ -255,39 +283,9 @@ static const struct luaL_Reg analysis_methods[] = {
         }
         return 1;
     }},
-    { "layer_stat_mean", [](lua_State* L) -> int {
-        const AnalysisData* data = check_analysis_data(L);
-        int l_idx = luaL_checkinteger(L, 2) - 1;
-        int c_idx = luaL_checkinteger(L, 3) - 1;
-        double val = 0;
-        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
-            val = data->pix_channel_stats[c_idx][l_idx].mean;
-        }
-        lua_pushnumber(L, val);
-        return 1;
-    }},
-    { "layer_stat_var", [](lua_State* L) -> int {
-        const AnalysisData* data = check_analysis_data(L);
-        int l_idx = luaL_checkinteger(L, 2) - 1;
-        int c_idx = luaL_checkinteger(L, 3) - 1;
-        double val = 0;
-        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
-            val = data->pix_channel_stats[c_idx][l_idx].variance;
-        }
-        lua_pushnumber(L, val);
-        return 1;
-    }},
-    { "layer_stat_max", [](lua_State* L) -> int {
-        const AnalysisData* data = check_analysis_data(L);
-        int l_idx = luaL_checkinteger(L, 2) - 1;
-        int c_idx = luaL_checkinteger(L, 3) - 1;
-        double val = 0;
-        if(data && c_idx >= 0 && c_idx < data->ncontours && l_idx >= 0 && l_idx < data->pix_channel_stats[c_idx].size()) {
-            val = data->pix_channel_stats[c_idx][l_idx].max;
-        }
-        lua_pushnumber(L, val);
-        return 1;
-    }},
+    { "layer_stat_mean", [](lua_State* L) -> int { return layer_stat(L, &PixStats::mean); }},
+    { "layer_stat_var", [](lua_State* L) -> int { return layer_stat(L, &PixStats::variance); }},
+    { "layer_stat_max", [](lua_State* L) -> int { return layer_stat(L, &PixStats::max); }},
     
     { NULL, NULL } // Sentinel
 };

@@ -519,9 +519,8 @@ void GUI::drawParameterSections(const char* only)
             if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
                 continue;
 
-            if (header == "CV Analysis" && m_cv && m_cv->getActiveProcessor()) {
-                ICVProcessor* proc = m_cv->getActiveProcessor();
-                ImGui::TextColored(ImVec4(0,1,1,1), "Active Processor: %s", proc->getName().c_str());
+            if (header == "CV Analysis" && m_cv) {
+                ImGui::TextColored(ImVec4(0,1,1,1), "Processors: %s", m_cv->processNames().c_str());
             }
 
             std::vector<const Parameter*> params;

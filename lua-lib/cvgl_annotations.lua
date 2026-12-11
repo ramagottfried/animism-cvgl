@@ -490,22 +490,26 @@ function AnalysisData:num_layers() end
 ---@return string?
 function AnalysisData:layer_name(idx) end
 
---- Mean of a layer over the contour's filled area. Layers depend on the processor; DenseFlow:
---- 1 flow_x, 2 flow_y (frame fractions per frame, y up), 3 magnitude, 4 divergence, 5 curl,
---- 6 edge_strength, 7 intensity. Color processors: 3 channels, then edge_strength, intensity.
---- Canny: b, g, r, edge_strength, intensity, edge.
---- DenseFlow's flow layers (1-5) count only the contour's moving pixels (flow above /thresh).
----@param layer_idx integer Layer index (1-based)
+--- Mean of a layer over the contour's filled area; 0 when no such layer was measured:
+--- `analysis:layer_stat_mean("flow_x", i)`.
+--- The layers are those of every processor in /cv/process, in list order; of two with one name,
+--- the first.
+--- DenseFlow: flow_x, flow_y (frame fractions per frame, y up), magnitude, divergence, curl (these
+--- five count only the contour's moving pixels, flow above /cv/denseflow/thresh), moving (the share
+--- of its pixels that move, 0 to 1), edge_strength, intensity.
+--- The others: three color channels (/cv/color_mode: b g r, h l s or l a b), edge_strength,
+--- intensity; Canny then adds edge. TextureSynthesis: synthesis_thresh.
+---@param layer string|integer Layer name, or index (1-based)
 ---@param contour_idx integer Contour index (1-based)
 ---@return number
-function AnalysisData:layer_stat_mean(layer_idx, contour_idx) end
+function AnalysisData:layer_stat_mean(layer, contour_idx) end
 
----@param layer_idx integer  layer index, 1-based
+---@param layer string|integer  layer name, or index (1-based); 0 when no such layer was measured
 ---@param contour_idx integer  contour index, 1-based; out of range returns 0
 ---@return number
-function AnalysisData:layer_stat_var(layer_idx, contour_idx) end
+function AnalysisData:layer_stat_var(layer, contour_idx) end
 
----@param layer_idx integer  layer index, 1-based
+---@param layer string|integer  layer name, or index (1-based); 0 when no such layer was measured
 ---@param contour_idx integer  contour index, 1-based; out of range returns 0
 ---@return number
-function AnalysisData:layer_stat_max(layer_idx, contour_idx) end
+function AnalysisData:layer_stat_max(layer, contour_idx) end

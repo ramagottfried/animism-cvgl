@@ -2,8 +2,7 @@
 
 Status: **in progress** (design from 2026-11-23). Built: G1, G2-mask, G2-combine, C1, G2, G2-tex,
 G3, G3-mix, G4 (2026-11-23 to 2026-11-27), G5 (2026-12-10) and C2 (2026-12-11); see each "as
-built". C3 is under way (its addresses, 2026-12-11; its second part, several processors at once, is
-specified). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
+built". C3 is under way (2026-12-11: its addresses, and several processors at once). Not started: W. Replaces stage 2 (flow smear) of `docs/gl-feedback-plan.md`, which becomes step G1 here.
 
 Renamed 2026-12-06, after this plan was written: "wanted" became "in use" in the code
 (`wantedCvTextures` -> `cvTexturesInUse`, `wantedCameras` -> `camerasInUse`, `flowWanted` ->
@@ -374,8 +373,8 @@ Each step is usable on its own.
 - **C3.** Several stages per frame, mask algebra, several contour sets; the Lua API for named sets.
   Starts (chat, 2026-12-11) with separate OSC addresses per processor, because `/cv/thresh` sets
   five at once (Basic, Canny, Difference, DenseFlow, TextureEnergy); built 2026-12-11, see "C3 spec,
-  addresses". Then Basic's contours with DenseFlow's flow stats: specified 2026-12-11, see "C3 spec,
-  several processors".
+  addresses". Then Basic's contours with DenseFlow's flow stats: built 2026-12-11, see "C3 spec,
+  several processors". Left: several contour sets, mask algebra.
 - **W.** Wiring from Lua, alongside G3 and C3.
 - **Output** (added 2026-11-28): a fixed-size screen the window only shows, then a fit per source
   ("Several video sources") and recording ("GPU-to-CPU readback"), both from To explore later.
@@ -4683,8 +4682,8 @@ Decided against (chat, 2026-12-11):
 
 ## C3 spec, several processors
 
-Status: design agreed in chat 2026-12-11, specified the same day. **Not built.** The second part of
-C3: Basic's contours with DenseFlow's flow stats, and any other pairing.
+Status: agreed in chat and **built 2026-12-11**; see "as built" at the end. The second part of C3:
+Basic's contours with DenseFlow's flow stats, and any other pairing.
 
 ### What it does
 
@@ -4910,6 +4909,28 @@ Against the checklist:
   `shutdownWorkers` changes a list nothing reads.
 - Lock order: `m_process_lock` then `m_select_lock`, as now. The panel and the getter take only the
   second.
+
+### C3, several processors, as built
+
+As the spec. `cvgl_tests` passes; not yet run in the app.
+
+- **The square moved 6 px** reads a `flow_x` of 0.0168, 10% under the true 0.01875 (allowed 15%),
+  and `moving` 1.0.
+- **Check 7 without the DenseFlow change** fails as it should: `measureStats` refuses the old size
+  and the frame has no stats.
+- **What a 1080p frame costs `processFrame`** (M5 Max, median, synthetic frames; one set of runs):
+
+  | | `basic` | `denseflow` | both |
+  |---|---|---|---|
+  | full size | 1.5 ms | 14.5 ms | 15.7 to 17.5 ms |
+  | `/cv/resize` 0.5 | 1.0 ms | 13.0 ms | 13.8 to 15.7 ms |
+
+  Both cost the sum. Running them in parallel would save Basic's share at most, so it is not worth a
+  step.
+- **Found: DenseFlow's time is its optical flow on the GPU.** `DISOpticalFlow::calc` takes 14 ms on
+  `UMat`s through OpenCL, at either size, and 4.6 ms on `Mat`s (2.3 at half size), copies to and
+  from the GPU included. At 60 fps a frame has 16.7 ms, so `basic denseflow` at full size drops
+  some. Running only that call on the CPU would save about 9 ms. Not done: it is not in this spec.
 
 ## To explore later
 

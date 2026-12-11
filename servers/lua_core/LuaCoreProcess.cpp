@@ -355,14 +355,14 @@ void LuaCoreProcess::initMainParamHandlers()
                              0.1f, 1.0f)});
 
   // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
-  // active processor's.
+  // running processors'.
   for (const auto &proc : m_cv.getProcessors())
   {
     if (!proc)
       continue;
     ICVProcessor *p = proc.get();
     m_params.add("CV Analysis", p->getParameters(),
-                 [this, p] { return m_cv.getActiveProcessor() == p; });
+                 [this, p] { return m_cv.isRunning(p); });
   }
 
   if (m_scene)
