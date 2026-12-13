@@ -525,6 +525,147 @@ output:set(p:settings())
         "/gl/chain /gl/lumakey/tol")
 end
 
+-- 8. types_code ---------------------------------------------------------------
+
+do
+    gl_settings = real_settings()
+    local function has(text, piece) return text:find(piece, 1, true) ~= nil end
+    local function line_of(text, piece)
+        for line in text:gmatch("[^\n]+") do
+            if has(line, piece) then return line end
+        end
+        return ""
+    end
+
+    local function info_with(extra_settings, sources, descriptions)
+        local settings = {
+            ["/gl/lumakey/fade"] = { type = "float", min = 0, max = 1, start = 0,
+                description = "Luma range over which the value rises to 1 (0 = a hard edge)." },
+            ["/gl/lumakey/luma"] = { type = "float", min = 0, max = 1, start = 0, description = "The luma keyed out." },
+            ["/gl/lumakey/mix"] = { type = "float", min = 0, max = 1, start = 1, description = "Amount of key." },
+            ["/gl/lumakey/tol"] = { type = "float", min = 0, max = 1, start = 0.1, description = "Luma distance." },
+            ["/gl/lumakey/in"] = { type = "string", start = "", description = "image" },
+            ["/gl/frame/enable"] = { type = "bool", start = true, description = "Draws it." },
+            ["/gl/frame/to"] = { type = "string", start = "screen", description = "Where." },
+            ["/gl/frame/vignette/xyr"] = { type = "float[]", start = { 0.5, 0.5, 1 }, description = "Centre and radius." },
+            ["/gl/contour/tex"] = { type = "string", start = "", description = "image" },
+            ["/gl/contour/color"] = { type = "color", start = { 1, 0.5, 1, 0.2 }, description = "Colour." },
+            ["/gl/mask_combine/op"] = { type = "string", start = "multiply", choices = { "multiply", "min", "", "max" },
+                description = "How." },
+            ["/gl/feedback/pregain/mask"] = { type = "string", start = "", choices = { "a" }, description = "Mask." },
+            ["/gl/mix/amount/mask"] = { type = "string", start = "", description = "Mask." },
+            ["/gl/layer/1/mask"] = { type = "string", start = "cv_basic", description = "Layer 1 mask." },
+            ["/gl/layer/2/mask"] = { type = "string", start = "", description = "Layer 2 mask." },
+            ["/gl/rgb_split/amount"] = { type = "float", min = 0, max = 1, start = 0.5,
+                description = "Line one\nline   two\twith \"quotes\"." },
+        }
+        for k, v in pairs(extra_settings or {}) do settings[k] = v end
+        return { settings = settings, sources = sources or { "camera", "camera_0", "cv_basic", "cv_flow" },
+                 descriptions = descriptions or { rgb_split = "Splits the colour channels." } }
+    end
+
+    local text = gl.types_code(info_with())
+    check("types: compiles", tostring((loadstring or load)(text:gsub("^%-%-%-@meta\n", "")) ~= nil), "true")
+    check("types: lumakey field", line_of(text, "---@field fade?"),
+        "---@field fade? number  Luma range over which the value rises to 1 (0 = a hard edge). · 0..1 · start 0")
+    check("types: lumakey start 0.1", line_of(text, "---@field tol?"),
+        "---@field tol? number  Luma distance. · 0..1 · start 0.1")
+    local lumakey_class = text:match("---@class %(exact%) GlArgs%.lumakey\n(.-)\n\n")
+    check("types: lumakey has no in", tostring(has(lumakey_class, "field in") or has(lumakey_class, '"in"')), "false")
+    check("types: lumakey has 4 fields", select(2, lumakey_class:gsub("---@field", "")), 4)
+    local contour_class = text:match("---@class %(exact%) GlArgs%.contour\n(.-)\n\n")
+    check("types: contour has no tex", tostring(has(contour_class, "field tex")), "false")
+    check("types: contour colour", line_of(contour_class, "color?"), "---@field color? number[]  Colour. · start { 1, 0.5, 1, 0.2 }")
+    check("types: contour image? takes its args", has(text, "---@param image? GlImage|GlSource|GlArgs.contour"), true)
+    for n = 1, 4 do
+        check("types: layer class " .. n, has(text, "---@class (exact) GlArgs.layer_" .. n .. "\n"), true)
+        check("types: layer overload " .. n,
+            has(text, ("---@overload fun(n: %d, image: GlImage|GlSource, settings?: GlArgs.layer_%d)"):format(n, n)), true)
+    end
+    check("types: layer n", has(text, "---@param n 1|2|3|4"), true)
+    check("types: layer 1 mask start a source", line_of(text:match("GlArgs%.layer_1\n(.-)\n\n"), "mask?"),
+        '---@field mask? GlImage|GlSource  Layer 1 mask. · start "cv_basic"')
+    check("types: layer 2 mask no start", line_of(text:match("GlArgs%.layer_2\n(.-)\n\n"), "mask?"),
+        "---@field mask? GlImage|GlSource  Layer 2 mask.")
+    check("types: feedback pregain_mask", line_of(text, "---@field pregain_mask?"),
+        "---@field pregain_mask? GlMask|GlMaskSource  Mask.")
+    check("types: feedback input a target", has(text, "---@param image GlTarget\n---@param settings? GlArgs.feedback"), true)
+    check("types: mix amount_mask", line_of(text, "---@field amount_mask?"),
+        "---@field amount_mask? GlImage|GlSource  Mask.")
+    check("types: mix b takes the table", has(text, "---@param b? GlImage|GlSource|GlArgs.mix"), true)
+    check("types: mask_combine op choices", line_of(text, "---@field op?"),
+        '---@field op? "multiply"|"min"|"max"  How. · start "multiply"')
+    check("types: mask_combine returns a mask", has(text, "---@return GlMask\nfunction GlPatchDefs.mask_combine("), true)
+    check("types: bool", line_of(text:match("GlArgs%.frame\n(.-)\n\n"), "enable?"),
+        "---@field enable? boolean|0|1  Draws it. · start true")
+    check("types: image setting '' start", line_of(text, "---@field mask?"):find("start", 1, true) == nil, false)
+    check("types: frame to", line_of(text:match("GlArgs%.frame\n(.-)\n\n"), "to?"),
+        '---@field to? GlTo  Where. · start "screen"')
+    local frame_doc = text:match("(%-%-%-```lua\n%-%-%-p%.frame.-%-%-%-```)")
+    check("types: frame call has no enable", tostring(has(frame_doc, "enable")), "false")
+    check("types: frame call has to", has(frame_doc, 'to = "screen"'), true)
+    local wide = info_with({
+        ["/gl/frame/brightness"] = { type = "float", start = 0.123456, description = "b" },
+        ["/gl/frame/contrast"] = { type = "float", start = 0.123456, description = "b" },
+        ["/gl/frame/gamma"] = { type = "float", start = 0.123456, description = "b" },
+        ["/gl/frame/saturation"] = { type = "float", start = 0.123456, description = "b" },
+        ["/gl/frame/order"] = { type = "float", start = 0.123456, description = "b" },
+        ["/gl/frame/drawRange/x"] = { type = "float[]", start = { 0, 1 }, description = "b" },
+    })
+    local wrapped = gl.types_code(wide):match("(%-%-%-```lua\n%-%-%-p%.frame.-%-%-%-```)")
+    check("types: frame call wrapped", select(2, wrapped:gsub("\n", "\n")) > 2, true)
+    check("types: continuation indent", has(wrapped, "\n---    "), true)
+    for line in gl.types_code(wide):gmatch("[^\n]+") do
+        if #line > 80 and line:match("^%-%-%-    ") then check("types: wrapped line too long", line, "<=80") end
+    end
+    check("types: user operation description", has(text, "--- Splits the colour channels."), true)
+    check("types: description folded", line_of(text, "---@field amount?  ") ~= "" or
+        has(text, 'Line one line two with "quotes".'), true)
+    check("types: builtin description", has(text, "--- A mask from an image's luma"), true)
+    check("types: GlMaskSource lists cv_ only",
+        text:match("GlMaskSource\n(.-)\n\n"), '---| "cv_basic"\n---| "cv_flow"')
+    check("types: GlSource in order", text:match("---@alias GlSource\n(.-)\n\n"),
+        '---| "camera"\n---| "camera_0"\n---| "cv_basic"\n---| "cv_flow"')
+    check("types: no cv sources", has(gl.types_code(info_with(nil, { "camera" })), "---@alias GlMaskSource GlMask\n"), true)
+
+    -- one input: the keyword `in` is `image`; two: the names
+    check("types: lumakey param", has(text, "function GlPatchDefs.lumakey(image, settings) end"), true)
+    check("types: mix params", has(text, "function GlPatchDefs.mix(a, b, settings) end"), true)
+    check("types: motion", has(text, "function GlPatchDefs.motion(settings) end"), true)
+    check("types: layer function", has(text, "function GlPatchDefs.layer(n, image, settings) end"), true)
+
+    -- deterministic
+    local reordered = info_with()
+    local again = {}
+    for i = #reordered.sources, 1, -1 do again[#again + 1] = reordered.sources[i] end
+    check("types: the same info, the same text", gl.types_code(info_with()) == gl.types_code(info_with()), true)
+    local g2 = real_settings()
+    local reversed = {}
+    for i = #g2.addresses, 1, -1 do reversed[#reversed + 1] = g2.addresses[i] end
+    g2.addresses = reversed
+    gl_settings = g2
+    check("types: addresses in another order, the same text", gl.types_code(info_with()), text)
+
+    -- a keyword key, an owner that cannot be named, an owner named settings
+    local g3 = real_settings()
+    for _, a in ipairs({ "/gl/odd/enable", "/gl/odd/end", "/gl/odd/ok", "/gl/settings/enable",
+                         "/gl/settings/x", "/gl/print/enable", "/gl/my-op/enable", "/gl/my-op/x" }) do
+        g3.addresses[#g3.addresses + 1] = a
+    end
+    gl_settings = g3
+    local t3 = gl.types_code(info_with())
+    check("types: keyword key", has(t3, '---@field ["end"]? any'), true)
+    check("types: plain key after it", has(t3, "---@field ok? any"), true)
+    check("types: owner settings left out", has(t3, "GlArgs.settings"), false)
+    check("types: owner print left out", has(t3, "GlArgs.print"), false)
+    check("types: owner my-op left out", has(t3, "my-op"), false)
+
+    gl_settings = nil
+    local ok, err = pcall(gl.types_code, info_with())
+    check("types: no gl_settings is an error", tostring(not ok and tostring(err):find("no gl_settings", 1, true) ~= nil), "true")
+    gl_settings = real_settings()
+end
+
 if fails > 0 then
     print(("\n%d FAILED"):format(fails))
     os.exit(1)

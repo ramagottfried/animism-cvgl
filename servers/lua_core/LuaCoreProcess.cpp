@@ -342,15 +342,36 @@ std::vector<Parameter> LuaCoreProcess::mainParameters()
   return params;
 }
 
+namespace
+{
+
+// Writes `text` to `path` unless the file already holds it: the project folder is watched, and a
+// rewrite is a cue reload.
+void writeIfChanged(const std::filesystem::path &path, const std::string &text, const char *tag)
+{
+  std::string existing;
+  {
+    std::ifstream in(path, std::ios::binary);
+    if (in)
+      existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  if (existing == text)
+    return;
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << text;
+  std::cout << tag << " wrote " << path.string() << std::endl;
+}
+
+} // namespace
+
 void LuaCoreProcess::initMainParamHandlers()
 {
   // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
   // all read m_params.
   m_params.add("Main", this->mainParameters());
   m_params.add("CV Analysis", m_cv.getParameters());
-  m_params.add("CV Analysis",
-               {param::Float("/cv/resize", "Set the CV analysis resize factor.", m_cv.resizeFactor(),
-                             0.1f, 1.0f)});
+  m_params.add("CV Analysis", {param::Float("/cv/resize", "Set the CV analysis resize factor.",
+                                            m_cv.resizeFactor(), 0.1f, 1.0f)});
 
   // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
   // running processors'.
@@ -398,24 +419,9 @@ void LuaCoreProcess::initMainParamHandlers()
   }
   std::cout << "--------------------------" << std::endl;
 
-  // The project's osc_types.lua, for cue-editor completion. Written only when it changed: the
-  // project folder is watched, and a rewrite is a cue reload.
-  {
-    const std::string text = cue_app::formatOscAutocomplete(m_params);
-    const auto path = std::filesystem::path(m_project_root) / "osc_types.lua";
-    std::string existing;
-    {
-      std::ifstream in(path, std::ios::binary);
-      if (in)
-        existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    }
-    if (existing != text)
-    {
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      out << text;
-      std::cout << "[osc] wrote " << path.string() << std::endl;
-    }
-  }
+  // The project's osc_types.lua, for cue-editor completion.
+  writeIfChanged(std::filesystem::path(m_project_root) / "osc_types.lua",
+                 cue_app::formatOscAutocomplete(m_params), "[osc]");
 
   m_gui.setParameters(&m_params);
 
@@ -432,6 +438,15 @@ void LuaCoreProcess::initMainParamHandlers()
   m_show_runner->setGlSettings(gl_addresses,
                                m_scene ? m_scene->operationImages()
                                        : std::map<std::string, std::vector<std::string>>{});
+
+  // The project's gl_types.lua, the editor help for a GL patch, made by lib.gl.
+  if (m_scene)
+  {
+    const std::string info = cue_app::formatGlTypesInfo(
+        m_params, gl_addresses, m_scene->sourceNames(), m_scene->operationDescriptions());
+    if (auto text = m_show_runner->glTypesCode(info))
+      writeIfChanged(std::filesystem::path(m_project_root) / "gl_types.lua", *text, "[gl]");
+  }
   m_paramsReady = true;
 }
 

@@ -6,6 +6,30 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-11 — editor help for the GL patch
+
+A `lib.gl` patch now gets the help the SC patch has, in any editor running lua_ls:
+
+- `p.` lists the operations, drawables and layers, each with a one-line description and its call
+  with every setting at its start value.
+- Inside a call's `{ }`, completion offers that call's settings, each with its description, range
+  and start value: `p.lumakey(image, { ... })`, `p.frame{ ... }`, `p.layer(2, image, { ... })`.
+- In an image argument, `"` offers `"camera"`, `"camera_<n>"` and the `"cv_<name>"` textures;
+  `op = "` offers mask_combine's choices.
+- The editor flags an unknown `p.<name>`, a string that is not a source, a target where a mask is
+  wanted, a mask where a target is wanted, and a layer that does not exist. It does not flag a
+  misspelled settings key (lua_ls does not check those): the patch still raises its error when the
+  cue runs.
+
+At boot `lua_core` writes the project's `gl_types.lua`, beside `osc_types.lua` and like it only when
+the text changed. `lib.gl` makes it (`types_code`), so your own shader operations are in it, with
+their `DESCRIPTION`. Without the file (a project lua_core has not booted yet) the editor reports
+`p.lumakey` as an undefined field. The hand-written half is `lua-lib/lib/gl/types.lua`, and
+`gl.patch()` now returns a `GlPatch`.
+
+In the nvim setup, `<leader>sa` on a GL patch's `p.<name>` line inserts that call's settings table,
+each setting at its start value with its description. Plan: `docs/gl-patch-completion-plan.md`.
+
 ## 2026-12-11 — Cmd+P prints what the cue has to send, its GL as a patch
 
 Since a cue now starts from the app's start values, most of the 150 lines Cmd+P printed did nothing

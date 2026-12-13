@@ -280,6 +280,37 @@ std::optional<cue_app::PatchCode> CueRunner::patchCode(const cue_app::SettingVal
   return result;
 }
 
+std::optional<std::string> CueRunner::glTypesCode(const std::string &info)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  lua_State *L = m_luaWrapper->ptr();
+  const int top = lua_gettop(L);
+
+  const std::string chunk = "return require(\"lib.gl\").types_code(" + info + ")";
+
+  std::string error;
+  std::optional<std::string> result;
+  if (luaL_loadbuffer(L, chunk.data(), chunk.size(), "=gl_types") != 0 ||
+      lua_pcall(L, 0, 1, 0) != 0)
+  {
+    const char *msg = lua_tostring(L, -1);
+    error = msg ? msg : "unknown error";
+  }
+  else if (lua_type(L, top + 1) != LUA_TSTRING)
+    error = "types_code returned something other than a string";
+  else
+  {
+    size_t len = 0;
+    const char *text = lua_tolstring(L, top + 1, &len);
+    result = std::string(text, len);
+  }
+  lua_settop(L, top);
+
+  if (!result)
+    std::cerr << "[gl] no gl_types.lua: " << error << std::endl;
+  return result;
+}
+
 bool CueRunner::evalLua(const std::string &code)
 {
   bool ok = false;

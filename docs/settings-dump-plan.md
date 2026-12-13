@@ -148,7 +148,8 @@ printed reserved-keys line).
 
 ## The patch form (agreed 2026-12-11)
 
-Status: built 2026-12-11, tests pass; not yet tried in the running app.
+Status: built 2026-12-11, tests pass; run in the app (sc-dev, feedback-test), where it printed a
+patch. Not yet reported: a print pasted back into a cue.
 
 Since the GL patch (`compositing-framework-plan.md`), a cue starts from the app's start values, so
 most of the block above does nothing when it is pasted. **Cmd+P and "Print settings" now print what

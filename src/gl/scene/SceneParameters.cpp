@@ -44,6 +44,25 @@ std::map<std::string, std::vector<std::string>> Scene::operationImages() const
   return out;
 }
 
+std::vector<std::string> Scene::sourceNames() const
+{
+  std::vector<std::string> out{"camera"};
+  for (int n = 0; n < m_sources.cameraCount(); ++n)
+    out.push_back("camera_" + std::to_string(n));
+  for (const auto &n : m_sources.cvTexNames())
+    out.push_back("cv_" + n);
+  return out;
+}
+
+std::map<std::string, std::string> Scene::operationDescriptions() const
+{
+  std::map<std::string, std::string> out;
+  for (const auto &op : m_operations.list())
+    if (op.desc && !op.desc->description.empty())
+      out[op.name] = op.desc->description;
+  return out;
+}
+
 std::vector<Parameter> Scene::getParameters()
 {
   std::vector<Parameter> params = builtInParameters();

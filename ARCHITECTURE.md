@@ -333,6 +333,11 @@ with type, range and description). The file is rewritten only when its text diff
 project folder is the watched cue folder and a rewrite is a cue reload. `lua_cli` builds no registry
 and writes none. `lua-lib/cvgl_annotations.lua` types `MapOSC:add/exists/get` with `OscAddress`;
 `scripts/nvim/animism-dev.lua` completes `["/...` table keys, which lua_ls does not.
+After `setGlSettings` it writes `<project>/gl_types.lua` the same way (`docs/gl-patch-completion-plan.md`):
+`lib.gl`'s `types_code` makes the text from `gl_settings` plus what the app passes in
+(`cue_app::formatGlTypesInfo`: each `/gl/` setting's type, range, description, start value and
+choices; the source names; the user operations' `DESCRIPTION`), so the naming rules stay in `lib.gl`.
+It types `p.<name>` and each call's settings table; `lua-lib/lib/gl/types.lua` is the hand-written half.
 
 **Address roots** (`docs/osc-namespace-plan.md`). Every engine parameter address starts with one of
 four roots, by what it controls: `/cv/` (`CVPipeline`, every processor as `/cv/<processor>/<setting>`,

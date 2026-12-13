@@ -125,6 +125,13 @@ public:
   // Each user operation whose header loaded -> the NAMEs of its image inputs, in file order.
   std::map<std::string, std::vector<std::string>> operationImages() const;
 
+  // The image sources a cue may name: "camera", "camera_<n>" per camera, "cv_<name>" per CV
+  // texture.
+  std::vector<std::string> sourceNames() const;
+
+  // Each user operation -> its header's DESCRIPTION; those with none are left out.
+  std::map<std::string, std::string> operationDescriptions() const;
+
   // The built-in parameters, then each operation's inputs under /<name>/.
   std::vector<Parameter> getParameters() override;
 

@@ -77,6 +77,10 @@ public:
                                               const cue_app::SettingValues &start,
                                               const cue_app::SettingValues *was);
 
+  // The text of the project's gl_types.lua (lib.gl's types_code, run under the Lua lock) for the
+  // `info` table as Lua constructor text. Any error is one line on stderr and nullopt.
+  std::optional<std::string> glTypesCode(const std::string &info);
+
   int currentCue() const
   {
     return m_currentCueNumber.load();

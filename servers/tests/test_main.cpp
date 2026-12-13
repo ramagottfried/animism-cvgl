@@ -3104,6 +3104,15 @@ static bool test_gl_patch_cue()
   CueRunner bare(nullptr, {}, dir.path.string(), "", "set-cue-order", 0, 0, {});
   check(!bare.patchCode(now, start, nullptr).has_value(),
         "a runner with no lib.gl returns nullopt");
+
+  // The editor help: gl_types.lua's text through the real Lua state, from the real registry.
+  const std::string info =
+      formatGlTypesInfo(reg, addresses, scene.sourceNames(), scene.operationDescriptions());
+  const auto types = runner.glTypesCode(info);
+  check(types && types->find("---@class (exact) GlArgs.lumakey") != std::string::npos &&
+            types->find("function GlPatchDefs.lumakey(") != std::string::npos,
+        "glTypesCode returns text with a GlArgs. class");
+  check(!bare.glTypesCode(info).has_value(), "a runner with no lib.gl: glTypesCode is nullopt");
   return ok;
 }
 
@@ -3164,6 +3173,32 @@ static bool test_osc_autocomplete()
   check(out.find("\"/cv/arr\"") < out.find("\"/cv/col\"") &&
             out.find("\"/cv/col\"") < out.find("\"/gl/a\""),
         "sorted by address");
+
+  // The info table for lib.gl's types_code: a description with a quote and a newline stays one
+  // string literal; a setting with no getter has no start; a dropdown has its choices.
+  {
+    ParameterRegistry greg;
+    Parameter q = mk("/gl/q", ParamType::STRING, "say \"hi\"\nnow");
+    q.choices = [] { return std::vector<std::string>{"", "a", "b"}; };
+    Parameter f = mk("/gl/f", ParamType::FLOAT, "level", 0.f, 2.f);
+    f.get = [] { return ParamValue(0.5f); };
+    greg.add("gl", {q, f, mk("/gl/other", ParamType::FLOAT, "not asked for")});
+    greg.rememberStartValues();
+    const std::string info = formatGlTypesInfo(greg, {"/gl/q", "/gl/f"}, {"camera", "cv_x"},
+                                               {{"op", "does \"x\""}, {"none", ""}});
+    check(contains(info, "description = \"say \\\"hi\\\"\\nnow\""), "quote and newline escaped");
+    check(contains(info, "[\"/gl/f\"] = { type = \"float\", min = 0, max = 2, "
+                         "description = \"level\", start = 0.5 }"),
+          "float with range and start");
+    check(contains(info, "[\"/gl/q\"] = { type = \"string\", description") &&
+              !contains(info, "now\", start"),
+          "no getter: no start");
+    check(contains(info, "choices = { \"\", \"a\", \"b\" }"), "a dropdown's choices");
+    check(!contains(info, "/gl/other"), "only the addresses asked for");
+    check(contains(info, "sources = { \"camera\", \"cv_x\" }"), "sources in order");
+    check(contains(info, "[\"op\"] = \"does \\\"x\\\"\",") && !contains(info, "none"),
+          "descriptions: non-empty only");
+  }
 
   if (ok)
     std::cout << "OK: OSC autocomplete." << std::endl;

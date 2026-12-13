@@ -32,3 +32,4 @@ proj/*/media/
 
 # written by the app at every boot
 proj/*/osc_types.lua
+proj/*/gl_types.lua

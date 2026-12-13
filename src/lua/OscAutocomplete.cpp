@@ -1,7 +1,9 @@
 #include "lua/OscAutocomplete.hpp"
 
+#include "lua/SettingsDump.hpp"
 #include <charconv>
 #include <map>
+#include <set>
 
 namespace cue_app
 {
@@ -90,6 +92,57 @@ std::string formatOscAutocomplete(const ParameterRegistry &registry)
       out += " — " + desc;
     out += "\n";
   }
+  return out;
+}
+
+std::string formatGlTypesInfo(const ParameterRegistry &registry,
+                              const std::vector<std::string> &addresses,
+                              const std::vector<std::string> &sources,
+                              const std::map<std::string, std::string> &descriptions)
+{
+  // First registration of an address wins, as in formatOscAutocomplete.
+  std::map<std::string, const Parameter *> byAddress;
+  for (const auto &section : registry.sections())
+    for (const auto &p : section.params)
+      byAddress.emplace(p.address, &p);
+
+  auto str = [](const std::string &s) { return formatSettingValue(ParamValue(s)); };
+
+  std::string out = "{\n  settings = {\n";
+  for (const std::string &address : std::set<std::string>(addresses.begin(), addresses.end()))
+  {
+    auto it = byAddress.find(address);
+    if (it == byAddress.end())
+      continue;
+    const Parameter &p = *it->second;
+    out += "    [" + str(address) + "] = { type = " + str(typeWord(p.type));
+    if (p.type == ParamType::FLOAT || p.type == ParamType::INT)
+      out += ", min = " + formatSettingValue(ParamValue(p.min_val)) +
+             ", max = " + formatSettingValue(ParamValue(p.max_val));
+    out += ", description = " + str(p.description);
+    if (const ParamValue *start = registry.startValue(address))
+      out += ", start = " + formatSettingValue(*start);
+    if (p.type == ParamType::STRING && p.choices)
+    {
+      const std::vector<std::string> choices = p.choices();
+      if (!choices.empty())
+      {
+        out += ", choices = { ";
+        for (size_t i = 0; i < choices.size(); ++i)
+          out += (i ? ", " : "") + str(choices[i]);
+        out += " }";
+      }
+    }
+    out += " },\n";
+  }
+  out += "  },\n  sources = { ";
+  for (size_t i = 0; i < sources.size(); ++i)
+    out += (i ? ", " : "") + str(sources[i]);
+  out += " },\n  descriptions = {\n";
+  for (const auto &[name, text] : descriptions)
+    if (!text.empty())
+      out += "    [" + str(name) + "] = " + str(text) + ",\n";
+  out += "  },\n}";
   return out;
 }
 
