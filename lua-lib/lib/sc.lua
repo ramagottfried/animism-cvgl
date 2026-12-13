@@ -71,6 +71,7 @@ M.resolve_args = args.resolve_args
 
 -- sends
 M.set_send_map = sends.set_send_map
+M.chans_of = sends.chans_of
 
 -- nodes
 M.spawn = nodes.spawn

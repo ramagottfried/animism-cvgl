@@ -1931,6 +1931,21 @@ do
     sc_lib.set_send_map(send_map_tbl)
 end
 
+do
+    check("chans_of: a destination's width", sc_lib.chans_of("bRev"), 4)
+    check("chans_of: a mono destination", sc_lib.chans_of("solo"), 1)
+    send_warnings = {}
+    check("chans_of: an unknown name is nil", sc_lib.chans_of("nope"), nil)
+    check("...naming the known destinations",
+        (send_warnings[#send_warnings] or ""):find("Known: reverb, bRev, main, solo", 1, true) ~= nil, true)
+    sc_lib.set_send_map(nil)
+    send_warnings = {}
+    check("chans_of: no send map is nil", sc_lib.chans_of("main"), nil)
+    check("...saying to boot the SC server",
+        (send_warnings[#send_warnings] or ""):find("boot the SC server", 1, true) ~= nil, true)
+    sc_lib.set_send_map(send_map_tbl)
+end
+
 -- Multi-input: a -> x.in, b -> x.in2 (xs has in_widths { 1, 2 }).
 local gm, om = send_chain({
     { name = "a", def = "mono", to = "x" },

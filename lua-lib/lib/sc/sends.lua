@@ -85,6 +85,43 @@ function M.note_narrow(context, def, dest, w, d)
         .. " of " .. d .. " channels of '" .. tostring(dest) .. "' (from channel 0)")
 end
 
+-- The map's entry for destination `name`, or nil.
+local function find_dest(map, name)
+    for _, d in ipairs(map.sends) do
+        if d.name == name then return d end
+    end
+end
+
+-- The map's destination names, comma-separated, for an error message.
+local function known_dests(map)
+    local names = {}
+    for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
+    return table.concat(names, ", ")
+end
+
+--- How many channels the `~sends` destination `name` is, from the send map the
+--- SC boot writes (sc_send_map.lua). For sizing a cue to the rig:
+--- `local n = sc_lib.chans_of("mainPre")`, then a counter's `hi = n - 1`.
+--- nil, with a red message, for a name that is not a destination, or when there
+--- is no send map (the SC server has not booted).
+---@param name SynthBusName|string  a `~sends` destination name
+---@return integer|nil chans
+function M.chans_of(name)
+    local map = load_send_map()
+    if not map then
+        printc("red", "[sc.lua] chans_of('" .. tostring(name)
+            .. "') needs the send map (sc_send_map.lua) -- boot the SC server.")
+        return nil
+    end
+    local dest = find_dest(map, name)
+    if not dest then
+        printc("red", "[sc.lua] chans_of: '" .. tostring(name)
+            .. "' is not a ~sends destination. Known: " .. known_dests(map))
+        return nil
+    end
+    return dest.chans
+end
+
 --- Resolves a `to = "<~sends destination>"` key on a spawn or chain stage into
 --- the bus the def must write: returns ok, bus. No `to` is a no-op success
 --- (bus nil). Never mutates the caller's tables -- the caller puts the bus in
@@ -109,15 +146,10 @@ function M.resolve_to(fn, def, to, args)
             .. "' needs the send map (sc_send_map.lua) -- boot the SC server.")
         return false
     end
-    local dest
-    for _, d in ipairs(map.sends) do
-        if d.name == to then dest = d; break end
-    end
+    local dest = find_dest(map, to)
     if not dest then
-        local names = {}
-        for _, d in ipairs(map.sends) do names[#names + 1] = d.name end
         printc("red", "[sc.lua] " .. fn .. ": to = '" .. tostring(to)
-            .. "' is not a ~sends destination. Known: " .. table.concat(names, ", "))
+            .. "' is not a ~sends destination. Known: " .. known_dests(map))
         return false
     end
     if args and args.out ~= nil then
