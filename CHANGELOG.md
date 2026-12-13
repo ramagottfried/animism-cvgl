@@ -6,6 +6,19 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-13 — the cue list
+
+The inspector in `lua_core` has a "Cues" list: the current cue first as `0  <name>` when it is in
+neither list, the cue order (`<n>  <name>`), then the cues in `lua-lib/cues` by canonical name.
+Clicking a row enters that cue (as `/cue <n>` or `/cue "<name>"`); clicking the highlighted row
+does nothing. The console's `l` prints the same list, `*` marking the current row.
+
+- `CueRunner::cueList()` returns a `CueList` snapshot (`src/lua/CueList.hpp`) under a mutex of its
+  own, never the Lua lock, so the render thread does not wait on a tick. The order, number and
+  name are refreshed at the end of every cue load; the shared names by a scan of the folder at
+  startup and by the file watcher on any Add, Delete or Move under it (a rescan only; no reload).
+- `~CueRunner` ends the file watcher before its other members.
+
 ## 2026-12-13 — the cue console, in `lua_core` too
 
 `lua_cli`'s prompt is now `cue_app::CueConsole` (`src/app/CueConsole.{hpp,cpp}`), a thread both apps

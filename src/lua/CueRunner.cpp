@@ -134,6 +134,13 @@ void CueRunner::CueFileWatcher::handleFileAction(efsw::WatchID watchid, const st
                                                  const std::string &filename, efsw::Action action,
                                                  std::string oldFilename)
 {
+  if ((action == efsw::Actions::Add || action == efsw::Actions::Delete ||
+       action == efsw::Actions::Moved) &&
+      m_runner->isUnderSharedCues(dir))
+  {
+    m_runner->rescanSharedCues();
+  }
+
   if (action != efsw::Actions::Modified)
   {
     return;
@@ -187,7 +194,12 @@ CueRunner::CueRunner(SuperColliderManager *scManager, const std::vector<std::str
   }
 
   if (!sharedCueDirectory.empty() && std::filesystem::is_directory(sharedCueDirectory))
+  {
     m_sharedCueDirectory = sharedCueDirectory;
+    std::error_code ec;
+    m_sharedCueRoot = std::filesystem::canonical(m_sharedCueDirectory, ec).string();
+    rescanSharedCues();
+  }
 
   bool success = initializeCueSystem(packagePaths, defaultCueNumber);
   if (!success)
@@ -236,6 +248,8 @@ CueRunner::~CueRunner()
   {
     m_fileWatcher->removeWatch(m_sharedCueWatchId);
   }
+  // The watcher's thread writes the cue list: end it before any member is destroyed.
+  m_fileWatcher.reset();
   unref(m_cueInitFnRef.exchange(LUA_NOREF));
   unref(m_cueUpdateFnRef.exchange(LUA_NOREF));
   unref(m_cueCloseFnRef.exchange(LUA_NOREF));
@@ -842,6 +856,7 @@ bool CueRunner::initializeCueSystem(const std::vector<std::string> &packagePaths
     // Read the cue order now, so its names are known before the first cue loads
     // (/anim/cue/list at startup). Every load re-reads it.
     callCueManager("load_order");
+    updateCueList();
 
     if (defaultCueNumber > 0)
     {
@@ -905,6 +920,62 @@ std::vector<std::string> CueRunner::cueNames()
   }
   lua_pop(L, 2); // the result (or the error) and the CueManager table
   return names;
+}
+
+CueList CueRunner::cueList() const
+{
+  std::lock_guard<std::mutex> lock(m_cueListMutex);
+  return m_cueList;
+}
+
+// Caller holds m_luaLock. cueNames() takes it again (recursive) before the list mutex is held.
+void CueRunner::updateCueList()
+{
+  std::vector<std::string> order = cueNames();
+  std::lock_guard<std::mutex> lock(m_cueListMutex);
+  m_cueList.order = std::move(order);
+  m_cueList.number = m_currentCueNumber.load();
+  m_cueList.name = m_currentCueName;
+}
+
+bool CueRunner::isUnderSharedCues(const std::string &dir) const
+{
+  if (m_sharedCueRoot.empty())
+    return false;
+  std::string d = dir;
+  while (d.size() > 1 && d.back() == '/')
+    d.pop_back();
+  return d == m_sharedCueRoot ||
+         d.compare(0, m_sharedCueRoot.size() + 1, m_sharedCueRoot + "/") == 0;
+}
+
+// Names as CueManager:canonical makes them: relative path, .lua stripped, '/' as '.'.
+void CueRunner::rescanSharedCues()
+{
+  if (m_sharedCueDirectory.empty())
+    return;
+  namespace fs = std::filesystem;
+  std::vector<std::string> names;
+  std::error_code ec;
+  fs::recursive_directory_iterator it(m_sharedCueDirectory, ec), end;
+  while (!ec && it != end)
+  {
+    std::error_code fec;
+    if (it->is_regular_file(fec) && !fec && it->path().extension() == ".lua")
+    {
+      fs::path rel = it->path().lexically_relative(m_sharedCueDirectory);
+      rel.replace_extension("");
+      std::string name = rel.generic_string();
+      for (char &c : name)
+        if (c == '/')
+          c = '.';
+      names.push_back(std::move(name));
+    }
+    it.increment(ec);
+  }
+  std::sort(names.begin(), names.end());
+  std::lock_guard<std::mutex> lock(m_cueListMutex);
+  m_cueList.shared = std::move(names);
 }
 
 std::string CueRunner::currentCueName()
@@ -999,6 +1070,7 @@ void CueRunner::loadCue(bool callClose)
 // The end of every loadCue, under m_luaLock.
 void CueRunner::reportCueLoaded(bool loaded)
 {
+  updateCueList();
   if (m_statusCallback)
     m_statusCallback(m_currentCueNumber.load(), m_currentCueName, loaded);
 }

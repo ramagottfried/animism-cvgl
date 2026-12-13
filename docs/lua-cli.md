@@ -33,6 +33,7 @@ The prompt shows the current cue: `cue 2>`, or `cue <name>>` for a cue the order
 | `c <name>`     | go to a cue by name, listed or not: `c test-speakers`, `c dev/foo`   |
 | `n` / `p`      | next / previous cue (from an unlisted cue, `n` goes to cue 1)        |
 | `r`            | reload the current cue from disk                                     |
+| `l`            | list the cues: the order, then `lua-lib/cues`; `*` marks the current one |
 | `.a`           | press and release `a`, delivered to the cue as a `"key"` event       |
 | `/gl/lumakey/tol 0.3` | an OSC message, handled as if it had arrived on the OSC port: `/anim/...` goes to the app, anything else reaches the cue as `"osc"` (in `lua_core`, `/gl/...` and `/cv/...` set the engine first). Numbers are int or float, `"..."` keeps spaces |
 | `h`            | print the command list                                               |

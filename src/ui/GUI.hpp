@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 #include <atomic>
 #include <string>
 #include <unordered_map>
@@ -11,6 +12,7 @@
 #include <cfloat> 
 #include <functional>
 #include "io/MapOSC.hpp"
+#include "lua/CueList.hpp"
 #include "ui/PlotStore.hpp"
 
 #include "utils/AppConfig.hpp"
@@ -68,6 +70,11 @@ public:
     // While set, the inspector shows red "REC m:ss" first in its window (it is the GUI, so it is
     // never in the recording or on a projector whose GUI is hidden). Main thread.
     void setRecordedSeconds(std::optional<double> seconds) { m_recorded_seconds = seconds; }
+
+    // The inspector's "Cues" list: the snapshot to show (per frame, before drawInspector), and
+    // the row clicked since the last call, if any. Main thread.
+    void setCueList(const CueList& list) { m_cue_list = list; }
+    std::optional<CuePick> takeCuePick() { return std::exchange(m_cue_pick, std::nullopt); }
 
     // Configuration Setter
     void setConfig(const AppConfig& config);
@@ -205,4 +212,7 @@ private:
     
     std::function<void()> m_custom_config_draw;
     std::optional<double> m_recorded_seconds;
+    CueList m_cue_list;
+    std::optional<CuePick> m_cue_pick;
+    void drawCueList();
 };

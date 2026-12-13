@@ -913,6 +913,53 @@ void GUI::update(MapOSC& bundle, bool fresh)
     if (!m_plot_paused) m_plot_store.prune(m_plot_store.now() - m_plot_window_s);
 }
 
+// The cue rows: the current cue when it is in neither list, the cue order, then lua-lib/cues.
+// Clicking a row but the highlighted one records a pick.
+void GUI::drawCueList()
+{
+    if (!ImGui::CollapsingHeader("Cues", ImGuiTreeNodeFlags_DefaultOpen)) return;
+
+    const CueList& list = m_cue_list;
+    const bool unlisted =
+        list.number == 0 && !list.name.empty() &&
+        std::find(list.shared.begin(), list.shared.end(), list.name) == list.shared.end();
+    const size_t rows = list.order.size() + list.shared.size() + (unlisted ? 1 : 0);
+    const size_t shown = std::min<size_t>(rows, 12);
+    const float height = shown * ImGui::GetTextLineHeightWithSpacing() +
+                         (list.shared.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing()) +
+                         ImGui::GetStyle().WindowPadding.y * 2;
+
+    ImGui::BeginChild("##cuelist", ImVec2(0, height), ImGuiChildFlags_Borders);
+    int id = 0;
+    if (unlisted)
+    {
+        ImGui::PushID(id++);
+        ImGui::Selectable(("0  " + list.name).c_str(), true); // the current cue: a click does nothing
+        ImGui::PopID();
+    }
+    for (size_t i = 0; i < list.order.size(); ++i)
+    {
+        const int n = static_cast<int>(i) + 1;
+        const bool current = list.number > 0 ? n == list.number
+                                             : (!list.name.empty() && list.order[i] == list.name);
+        ImGui::PushID(id++);
+        if (ImGui::Selectable((std::to_string(n) + "  " + list.order[i]).c_str(), current) &&
+            !current)
+            m_cue_pick = CuePick{n, ""};
+        ImGui::PopID();
+    }
+    if (!list.shared.empty()) ImGui::SeparatorText("lua-lib/cues");
+    for (const std::string& name : list.shared)
+    {
+        const bool current = list.number == 0 && name == list.name;
+        ImGui::PushID(id++);
+        if (ImGui::Selectable(name.c_str(), current) && !current)
+            m_cue_pick = CuePick{0, name};
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
 void GUI::drawInspector(MapOSC& bundle)
 {
     if (!m_initialized) return;
@@ -930,6 +977,8 @@ void GUI::drawInspector(MapOSC& bundle)
             const long s = static_cast<long>(*m_recorded_seconds);
             ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "REC %ld:%02ld", s / 60, s % 60);
         }
+
+        drawCueList();
 
         // --- Parameter Sections ---
         ImGui::SeparatorText("Parameters");

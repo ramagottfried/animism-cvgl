@@ -92,6 +92,29 @@ bool looksLikeKeyPress(CueRunner &runner, const std::string &line)
   return key >= 0 && !runner.isReservedKey(key) && runner.globalIsNil(line);
 }
 
+// "l": the cue list in the inspector's three groups; `*` marks the current row.
+void printCueList(CueRunner &runner)
+{
+  const CueList list = runner.cueList();
+  const bool inShared =
+      std::find(list.shared.begin(), list.shared.end(), list.name) != list.shared.end();
+  std::ostringstream out;
+  if (list.number == 0 && !list.name.empty() && !inShared)
+    out << "* 0  " << list.name << "\n";
+  for (size_t i = 0; i < list.order.size(); ++i)
+  {
+    const int n = static_cast<int>(i) + 1;
+    const bool current =
+        list.number > 0 ? n == list.number : (!list.name.empty() && list.order[i] == list.name);
+    out << (current ? "* " : "  ") << n << "  " << list.order[i] << "\n";
+  }
+  if (!list.shared.empty())
+    out << "-- lua-lib/cues\n";
+  for (const std::string &name : list.shared)
+    out << (list.number == 0 && name == list.name ? "* " : "  ") << name << "\n";
+  std::cout << out.str() << std::flush;
+}
+
 void printHelp()
 {
   std::cout
@@ -100,6 +123,7 @@ void printHelp()
          "  c <name>       go to a cue by name, listed or not: c test-speakers, c dev/foo\n"
          "  n / p          next / previous cue\n"
          "  r              reload the current cue\n"
+         "  l              list the cues: the order, then lua-lib/cues; * is the current one\n"
          "  .<key> ...     press keys for the cue: .a  .g space  .A (shift)\n"
          "  /address args  an OSC message, as if received: /gl/lumakey/tol 0.3\n"
          "  h              this help\n"
@@ -333,6 +357,8 @@ void CueConsole::handleCommand(const std::string &raw)
     goToCue(m_runner, std::max(1, m_runner.currentCue() - 1));
   else if (line == "r")
     m_runner.reloadCue();
+  else if (line == "l")
+    printCueList(m_runner);
   else if (isCueNameCommand(line))
     goToCueNamed(m_runner, line.substr(line.find_first_not_of(" \t", 1)));
   else if (line[0] == '.')

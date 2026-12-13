@@ -7,6 +7,7 @@
 #include "io/MidiParser.hpp"
 #include "cv/AnalysisData.hpp"
 #include "lua/SettingsDump.hpp"
+#include "lua/CueList.hpp"
 #include <atomic>
 #include <chrono>
 #include <efsw/efsw.hpp>
@@ -145,6 +146,10 @@ public:
   // The cue order's names as last read (at startup and by every cue load), index 0 = cue 1.
   std::vector<std::string> cueNames();
 
+  // A snapshot of the cue order, the shared cues and the current cue. Takes only its own mutex,
+  // never the Lua lock, so the render thread does not wait on a tick.
+  CueList cueList() const;
+
   // What MidiManager::openPorts found for each configured device, in config order.
   const std::vector<MidiManager::PortResult> &midiResults() const
   {
@@ -176,6 +181,18 @@ private:
   std::string m_cueDirectory;
   std::string m_cueOrderFile;
   std::string m_sharedCueDirectory;
+  // m_sharedCueDirectory as a realpath: efsw reports realpaths, the config path may hold `..`.
+  std::string m_sharedCueRoot;
+
+  // The cue list snapshot. m_cueListMutex is taken after the Lua lock, never before it.
+  mutable std::mutex m_cueListMutex;
+  CueList m_cueList;
+  // Refreshes order, number and name. Caller holds m_luaLock.
+  void updateCueList();
+  // Walks m_sharedCueDirectory for *.lua; safe from any thread.
+  void rescanSharedCues();
+  // True when an efsw `dir` is the shared folder or under it.
+  bool isUnderSharedCues(const std::string &dir) const;
 
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   // callClose false: the old cue's voices are already gone (an SC boot cleared

@@ -2811,6 +2811,48 @@ struct TempCueDir
   }
 };
 
+// cueList(): the order before any load, the shared folder's canonical names, an unlisted cue.
+static bool test_cue_list()
+{
+  std::cout << "\n--- Testing cue list ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED (cue list): " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  TempCueDir shared("cue_list");
+  std::filesystem::create_directories(shared.path / "sub");
+  shared.write("a.lua", "return {}\n");
+  shared.write("sub/b.lua", "return {}\n");
+  shared.write("README.md", "not a cue\n");
+
+  SuperColliderManager scm;
+  CueRunner runner(&scm, {"fixtures/?.lua", shared.path.string() + "/?.lua"}, "fixtures/",
+                   shared.path.string(), "", "set-cue-order", 0, 0, {});
+
+  CueList before = runner.cueList();
+  check(before.order == std::vector<std::string>{"cue_1"}, "the order is listed before any load");
+  check(before.number == 0 && before.name.empty(), "no current cue before any load");
+  check(before.shared == std::vector<std::string>({"a", "sub.b"}),
+        "shared lists *.lua by canonical name, a subfolder file as dir.name");
+
+  MapOSC go;
+  go.addMessage("/cue", std::string("a"));
+  runner.oscToLua(go);
+  CueList after = runner.cueList();
+  check(after.number == 0 && after.name == "a", "an unlisted cue is current by name, number 0");
+  check(after.order == std::vector<std::string>{"cue_1"}, "the order is kept after a load");
+
+  if (ok)
+    std::cout << "OK: cue list." << std::endl;
+  return ok;
+}
+
 static bool test_cue_start()
 {
   std::cout << "\n--- Testing cue start ---" << std::endl;
@@ -10457,6 +10499,7 @@ int main()
   all_tests_passed &= test_osc_config();                 // Named destinations: config
   all_tests_passed &= test_anim_status();                // /anim status messages + receive handler
   all_tests_passed &= test_cue_status_callback();        // CueRunner status callback
+  all_tests_passed &= test_cue_list();                   // CueRunner cue list snapshot
   all_tests_passed &= test_osc_autocomplete();           // osc_types.lua formatting
   all_tests_passed &= test_settings_dump();              // Settings dump formatting + marks
   all_tests_passed &= test_cue_settings();               // Cmd+P's block + patch, registry start/reset

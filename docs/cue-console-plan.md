@@ -1,7 +1,8 @@
 # Cue console in lua_core, and the cue list in the GUI
 
 Status: agreed 2026-12-13. Commit 1 built 2026-12-13 (as specified; the console is a
-`std::unique_ptr` member because the runner it reads is made in `init()`). Commit 2 not built.
+`std::unique_ptr` member because the runner it reads is made in `init()`). Commit 2 built 2026-12-13 (as specified; as built: the shared-folder
+prefix test compares realpaths, because efsw reports realpaths and `rebasePath` can return `..` paths).
 Two commits, in this order.
 
 1. **The console**: `lua_cli`'s REPL becomes one class both apps run on a thread of its own.

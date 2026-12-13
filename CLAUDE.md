@@ -73,7 +73,7 @@ mkdir -p build-release && cd build-release && cmake -DCMAKE_BUILD_TYPE=Release .
 Key CMake targets:
 - `lua_core` — the actual product: the Lua-driven server (`servers/lua_core/`). This is what gets built/run day to day.
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
-- `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`c <name>`/`n`/`p`/`r`, `.<key>` for a cue's key bindings, `/address args` as a received OSC message, `h`, else Lua; Ctrl-C quits, `q` is Lua). `lua_core` runs the same console (`cue_app::CueConsole`) when started from a terminal. Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
+- `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`c <name>`/`n`/`p`/`r`/`l`, `.<key>` for a cue's key bindings, `/address args` as a received OSC message, `h`, else Lua; Ctrl-C quits, `q` is Lua). `lua_core` runs the same console (`cue_app::CueConsole`) when started from a terminal. Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
 - `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
 
 Recording (`/anim/record`, Cmd+R) needs the `ffmpeg` binary on `PATH` at runtime (macOS, VideoToolbox encoders); Homebrew's OpenCV already depends on the `ffmpeg` formula, which installs it. The build does not.

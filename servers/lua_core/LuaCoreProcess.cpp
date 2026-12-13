@@ -730,8 +730,19 @@ void LuaCoreProcess::draw()
   m_gui.update(m_inspector_bundle.front(), is_new.inspector_bundle);
   m_gui.beginFrame();
   m_gui.setRecordedSeconds(m_recorder->recordedSeconds());
+  if (m_show_runner)
+    m_gui.setCueList(m_show_runner->cueList());
   m_gui.drawInspector(m_inspector_bundle.front());
   m_gui.buildFrame();
+  if (auto pick = m_gui.takeCuePick(); pick && m_show_runner)
+  {
+    MapOSC b;
+    if (pick->number > 0)
+      b.addMessage("/cue", pick->number);
+    else
+      b.addMessage("/cue", pick->name);
+    m_show_runner->oscToLua(b);
+  }
   m_gui.buildAnalysis(m_inspector_bundle.front()); // presented after swapAll
 
   // The other views' contexts read the screen's texture: a change to a shared object reaches
