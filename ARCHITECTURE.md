@@ -483,6 +483,7 @@ The main configuration file defines all runtime settings:
 - **`lua`**:
     - `package_paths`: List of paths to search for Lua modules (replaces standard `package.path`).
     - `cue_directory`: Path identifying the project roots.
+    - `default_cue`: the cue the app starts on: a number (its place in the cue order) or a name (a cue file found as `/cue "<name>"` finds it, listed or not); absent or 0, none.
     - `clock_rate`: Frequency of the internal high-precision timer (Hz).
 - **`paths`**:
     - `shaders`: shader folders, searched in order for every shader file, each resolved as other config paths are; absent means `["shader-lib/"]`. A project lists its own folder first, so its operations sit beside the shared ones (and a name it shares with a later folder is taken from it, printed at boot). `shader_directory` is no longer read: it warns once.
@@ -525,11 +526,14 @@ The cue system is managed by `CueRunner` with an embedded `CueManager`:
  |
  +-> [Embedded CueManager (Lua)]
  |    |
- |    +-> load_cue(index)
- |         |
- |         +-> require("set-cue-order")  // Hot-reloadable
- |         +-> cue_name = order[index]
- |         +-> require(cue_name)         // Hot-reloadable
+ |    +-> load(name, number)
+ |    |    |
+ |    |    +-> require("set-cue-order")  // re-read on every load
+ |    |    +-> name = canonical(order[number]), or the name held
+ |    |    +-> loadfile(searchpath(name, CVGL_CUE_PATH))  // read afresh
+ |    |    +-> returns module, name, number (0 = not in the order)
+ |    |
+ |    +-> lookup(name)  // a /cue "<name>": canonical name, index, found
  |
  |
  +-> [Drivers] 
@@ -542,9 +546,11 @@ The cue system is managed by `CueRunner` with an embedded `CueManager`:
  |
  +-> [File Watcher]
       |
-      +-> Watches cue_directory for changes
+      +-> Watches the project folder and lua-lib/cues for changes
       +-> Triggers m_cueNeedsReload flag
 ```
+
+**Cue names.** The current cue is held by its canonical name (`m_currentCueName`: one trailing `.lua` stripped, `/` as `.`, so `dev/foo`, `dev/foo.lua` and `dev.foo` are one cue) and its number, which is 0 for a cue the order does not list. Every reload (a save, the SC boot re-entry, `r`) loads that name again and looks its number up in the order as just re-read; the held number wins when the order still names the file there. `/cue` takes an int or a string: a string goes through `CueManager:lookup`; a listed cue is entered by its number, an unlisted one by name, and a name with no file (or one leaving the cue folders: absolute, `~`, `..`) is refused with nothing changed. A name is found only in `CVGL_CUE_PATH`: the cue folder, then the repo's `lua-lib/cues/` (`CueRunner`'s `sharedCueDirectory`, watched like the project), not through `package.path`; the cue folder stays on `package.path` so a cue can still `require` a sibling module.
 
 **Cue Order File (`set-cue-order.lua`):**
 ```lua
@@ -768,7 +774,7 @@ lua-lib/
     └── nanoKONTROL2.lua
 ```
 
-**Note:** The `engine/` and `cues/` folders previously in lua-lib have been deprecated. The cue manager is now embedded in C++, and cues belong in project folders.
+**Note:** The `engine/` folder previously in lua-lib is deprecated. The cue manager is embedded in C++, and a show's cues belong in project folders. `lua-lib/cues/` holds cues any project can use, reached by name (§6).
 
 ### Sequence and SuperCollider conventions
 

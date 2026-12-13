@@ -87,6 +87,31 @@ static void goToCue(CueRunner &runner, int cue)
   runner.oscToLua(b);
 }
 
+static void goToCueNamed(CueRunner &runner, const std::string &name)
+{
+  MapOSC b;
+  b.addMessage("/cue", name);
+  runner.oscToLua(b);
+}
+
+// "c <name>": the rest of the line is one token of name characters. "c = 5", `c "x"` and a bare
+// "c" are Lua.
+static bool isCueNameCommand(const std::string &line)
+{
+  if (line.size() < 3 || line[0] != 'c' || (line[1] != ' ' && line[1] != '\t'))
+    return false;
+  const auto start = line.find_first_not_of(" \t", 1);
+  if (start == std::string::npos)
+    return false;
+  for (size_t i = start; i < line.size(); ++i)
+  {
+    const unsigned char ch = line[i];
+    if (!std::isalnum(ch) && ch != '_' && ch != '.' && ch != '/' && ch != '-')
+      return false;
+  }
+  return true;
+}
+
 // ".a g space": each name is a press then a release, as the window would deliver them. Names
 // are keyboard_map.lua's; an uppercase letter adds shift.
 static void pressKeys(CueRunner &runner, const std::string &names)
@@ -131,6 +156,7 @@ static void printHelp()
   std::cout
       << "lua_cli commands (docs/lua-cli.md):\n"
          "  <int>          go to cue\n"
+         "  c <name>       go to a cue by name, listed or not: c test-speakers, c dev/foo\n"
          "  n / p          next / previous cue\n"
          "  r              reload the current cue\n"
          "  .<key> ...     press keys for the cue: .a  .g space  .A (shift)\n"
@@ -159,6 +185,8 @@ bool LuaCliProcess::handleCommand(const std::string &raw)
     goToCue(*m_show_runner, std::max(1, m_show_runner->currentCue() - 1));
   else if (line == "r")
     m_show_runner->reloadCue();
+  else if (isCueNameCommand(line))
+    goToCueNamed(*m_show_runner, line.substr(line.find_first_not_of(" \t", 1)));
   else if (line[0] == '.')
     pressKeys(*m_show_runner, line.substr(1));
   else if (line.find_first_not_of("0123456789") == std::string::npos)
@@ -187,7 +215,10 @@ void LuaCliProcess::repl()
   std::string line;
   while (!cue_app::shutdownRequested())
   {
-    std::cout << "cue " << m_show_runner->currentCue() << "> " << std::flush;
+    const int cue = m_show_runner->currentCue();
+    const std::string name = m_show_runner->currentCueName();
+    std::cout << "cue " << (cue > 0 || name.empty() ? std::to_string(cue) : name) << "> "
+              << std::flush;
     if (!std::getline(std::cin, line))
       break; // EOF, or a signal interrupted the read
     if (!handleCommand(line))

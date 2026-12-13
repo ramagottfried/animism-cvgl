@@ -326,7 +326,7 @@ bool test_lua_show_runner()
 
   // 2. Create the show runner
   MapOSC sent; // every tick's output but a frame tick's, which returns its own
-  CueRunner showRunner(&scm, lua_paths, cue_dir, "", cue_order, default_cue, 0, {});
+  CueRunner showRunner(&scm, lua_paths, cue_dir, "", "", cue_order, default_cue, 0, {});
 
   showRunner.setOSCSender([&sent](MapOSC &b) { sent.merge(b); });
 
@@ -2757,7 +2757,7 @@ static bool test_cue_status_callback()
   std::vector<Call> calls;
 
   SuperColliderManager scm;
-  CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "", "set-cue-order", 0, 0, {});
+  CueRunner runner(&scm, {"fixtures/?.lua"}, "fixtures/", "", "", "set-cue-order", 0, 0, {});
   runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded)
                            { calls.push_back({n, name, loaded}); });
 
@@ -2849,7 +2849,8 @@ static bool test_cue_start()
   std::vector<Start> starts;
   std::vector<MapOSC> sent;
 
-  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "", "set-cue-order", 0, 0,
+                   {});
   runner.setOSCSender([&sent](MapOSC &b) { sent.push_back(b); });
   runner.setCueStartFn(
       [&starts](MapOSC &output, bool entered)
@@ -2940,6 +2941,173 @@ static bool test_cue_start()
   return ok;
 }
 
+// /cue "<name>": a cue file by name, listed or not, found in the cue folder then the shared one.
+static bool test_cue_by_name()
+{
+  std::cout << "\n--- Testing cues by name ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED (cue by name): " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  TempCueDir dir("by_name");
+  TempCueDir shared("by_name_shared");
+  TempCueDir pkg("by_name_pkg");
+  auto cueFile = [](const std::string &tag)
+  {
+    return "local cue = {}\n"
+           "function cue.init(output) output:add('/marker', '" + tag + "') end\n"
+           "function cue.close(output) output:add('/closed', '" + tag + "') end\n"
+           "return cue\n";
+  };
+  dir.write("set-cue-order.lua", "return { 'a', 'b' }\n");
+  dir.write("a.lua", cueFile("proj-a"));
+  dir.write("b.lua", cueFile("proj-b"));
+  std::filesystem::create_directories(dir.path / "dev");
+  dir.write("dev/sketch.lua", cueFile("sketch"));
+  dir.write("clash.lua", cueFile("proj-clash"));
+  shared.write("shared.lua", cueFile("shared"));
+  shared.write("a.lua", cueFile("shared-a"));
+  pkg.write("clash.lua", cueFile("pkg-clash"));
+
+  struct Call
+  {
+    int number;
+    std::string name;
+    bool loaded;
+  };
+  std::vector<Call> calls;
+  int starts = 0;
+  std::vector<MapOSC> sent;
+
+  CueRunner runner(nullptr, {pkg.path.string() + "/?.lua"}, dir.path.string(),
+                   shared.path.string(), "", "set-cue-order", 0, 0, {});
+  runner.setStatusCallback([&calls](int n, const std::string &name, bool loaded)
+                           { calls.push_back({n, name, loaded}); });
+  runner.setOSCSender([&sent](MapOSC &b) { sent.push_back(b); });
+  runner.setCueStartFn([&starts](MapOSC &, bool) { ++starts; });
+
+  auto send = [&](auto value)
+  {
+    MapOSC m;
+    m.addMessage("/cue", value);
+    runner.oscToLua(m);
+  };
+  auto marker = [&]() -> std::string
+  {
+    for (auto it = sent.rbegin(); it != sent.rend(); ++it)
+      if (it->addressExists("/marker"))
+        return it->at("/marker").get<std::string>();
+    return "";
+  };
+  auto closedCount = [&]
+  {
+    int n = 0;
+    for (const auto &b : sent)
+      n += b.addressExists("/closed") ? 1 : 0;
+    return n;
+  };
+
+  // 1: an unlisted cue by name.
+  send(std::string("dev/sketch"));
+  check(runner.currentCue() == 0 && runner.currentCueName() == "dev.sketch",
+        "an unlisted cue is number 0 under its canonical name");
+  check(!calls.empty() && calls.back().number == 0 && calls.back().name == "dev.sketch" &&
+            calls.back().loaded,
+        "its load is reported with number 0 and its name");
+  check(starts == 1 && marker() == "sketch", "it started and its init ran");
+
+  // 2: the same cue under its other spellings.
+  const size_t callsBefore = calls.size();
+  send(std::string("dev/sketch.lua"));
+  send(std::string("dev.sketch"));
+  check(starts == 1 && calls.size() == callsBefore, "the same cue again does not enter it again");
+
+  // 3: a listed cue by name.
+  send(std::string("b"));
+  check(runner.currentCue() == 2 && runner.currentCueName() == "b" && marker() == "proj-b",
+        "a listed cue by name has its number");
+
+  // 4: a name with no file changes nothing.
+  const size_t callsB = calls.size();
+  const int startsB = starts;
+  const int closedB = closedCount();
+  send(std::string("nope"));
+  check(runner.currentCue() == 2 && runner.currentCueName() == "b" && calls.size() == callsB &&
+            starts == startsB && closedCount() == closedB,
+        "an unknown name leaves the running cue alone");
+
+  // 5: names that leave the cue folders.
+  send(std::string("../x"));
+  send(std::string("/abs"));
+  check(runner.currentCue() == 2 && runner.currentCueName() == "b" && calls.size() == callsB &&
+            starts == startsB && closedCount() == closedB,
+        "a name outside the cue folders is refused");
+
+  // 6: the shared folder.
+  send(std::string("shared"));
+  check(runner.currentCue() == 0 && runner.currentCueName() == "shared" && marker() == "shared",
+        "a cue from the shared folder is number 0");
+
+  // 7: the cue folder wins, over the shared folder and over the package path.
+  send(1);
+  check(runner.currentCue() == 1 && marker() == "proj-a",
+        "a listed cue is the project's, not the shared one");
+  send(std::string("clash"));
+  check(runner.currentCueName() == "clash" && marker() == "proj-clash",
+        "a name is found in the cue folder, not on the package path");
+
+  // 8: a reload reads the number again from the order.
+  send(std::string("b"));
+  dir.write("set-cue-order.lua", "return { 'b', 'a' }\n");
+  runner.reloadCue();
+  check(runner.currentCue() == 1 && runner.currentCueName() == "b",
+        "a reload follows the cue by name when the order changed");
+
+  // 9: an unlisted cue reloads as itself.
+  send(std::string("dev/sketch"));
+  runner.reloadCue();
+  check(runner.currentCue() == 0 && runner.currentCueName() == "dev.sketch" &&
+            marker() == "sketch",
+        "an unlisted cue reloads as itself");
+
+  // 10: a cue listed twice keeps the number held.
+  dir.write("set-cue-order.lua", "return { 'a', 'a' }\n");
+  send(2);
+  runner.reloadCue();
+  check(runner.currentCue() == 2 && runner.currentCueName() == "a",
+        "a reload keeps the held number when the order still names the cue there");
+
+  // 11: a number with no cue.
+  send(99);
+  check(!calls.empty() && calls.back().number == 99 && calls.back().name.empty() &&
+            !calls.back().loaded,
+        "a number with no cue reports (99, \"\", false)");
+
+  // 12: a shared folder that does not exist is as no shared folder.
+  {
+    CueRunner plain(nullptr, {}, dir.path.string(), "/nonexistent_cvgl_shared_folder", "",
+                    "set-cue-order", 0, 0, {});
+    MapOSC m;
+    m.addMessage("/cue", std::string("dev/sketch"));
+    plain.oscToLua(m);
+    check(plain.currentCueName() == "dev.sketch", "a missing shared folder leaves the cue folder");
+    MapOSC n;
+    n.addMessage("/cue", std::string("shared"));
+    plain.oscToLua(n);
+    check(plain.currentCueName() == "dev.sketch", "a name only the missing folder had is unknown");
+  }
+
+  if (ok)
+    std::cout << "OK: cue by name." << std::endl;
+  return ok;
+}
+
 // A cue whose init is lib.gl's patch, through the real scene's parameters (needs a window; hidden,
 // SKIPs without a display).
 static bool test_gl_patch_cue()
@@ -3006,7 +3174,8 @@ static bool test_gl_patch_cue()
       "return cue\n");
 
   std::vector<MapOSC> sent;
-  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  CueRunner runner(nullptr, {"lua-lib/?.lua"}, dir.path.string(), "", "", "set-cue-order", 0, 0,
+                   {});
   runner.setOSCSender([&sent](MapOSC &b) { sent.push_back(b); });
   runner.setCueStartFn(
       [](MapOSC &output, bool entered)
@@ -3101,7 +3270,7 @@ static bool test_gl_patch_cue()
   const auto bad = runner.patchCode(now, start, nullptr);
   check(bad && bad->text.empty() && bad->left.size() == 1 && bad->left[0] == "/gl/chain",
         "an unknown chain name: no code, the address is left");
-  CueRunner bare(nullptr, {}, dir.path.string(), "", "set-cue-order", 0, 0, {});
+  CueRunner bare(nullptr, {}, dir.path.string(), "", "", "set-cue-order", 0, 0, {});
   check(!bare.patchCode(now, start, nullptr).has_value(),
         "a runner with no lib.gl returns nullopt");
 
@@ -5587,8 +5756,8 @@ static bool test_cv_tracking_restarts()
   };
 
   SuperColliderManager scm;
-  CueRunner runner(&scm, {"fixtures/epoch/?.lua"}, "fixtures/epoch/", "", "set-cue-order", 0, 0,
-                   {});
+  CueRunner runner(&scm, {"fixtures/epoch/?.lua"}, "fixtures/epoch/", "", "",
+                   "set-cue-order", 0, 0, {});
   CVPipeline eng;
   runner.setProcessorChangedFn([&eng](const AnalysisData &d) { return eng.processorChanged(d); });
 
@@ -5945,7 +6114,7 @@ static bool test_cv_frame_stamps()
   {
     SuperColliderManager scm;
     CueRunner runner(&scm, {"fixtures/frame_stamps/?.lua"}, "fixtures/frame_stamps/", "",
-                     "set-cue-order", 0, 0, {});
+                     "", "set-cue-order", 0, 0, {});
     MapOSC go;
     go.addMessage("/cue", 1);
     runner.oscToLua(go);
@@ -5985,7 +6154,7 @@ static bool test_lua_layer_stats()
   };
   SuperColliderManager scm;
   CueRunner runner(&scm, {"fixtures/layer_stats/?.lua"}, "fixtures/layer_stats/", "",
-                   "set-cue-order", 0, 0, {});
+                   "", "set-cue-order", 0, 0, {});
   MapOSC go;
   go.addMessage("/cue", 1);
   runner.oscToLua(go);
@@ -10177,6 +10346,7 @@ int main()
   all_tests_passed &= test_parameter_registry();         // reset, settings, actions
   all_tests_passed &= test_gl_scene_defaults(); // only the frame on, parameter round trip (hidden window)
   all_tests_passed &= test_cue_start();         // the cue start: reset and clear join its tick
+  all_tests_passed &= test_cue_by_name();       // /cue "<name>": cues by name, listed or not
   all_tests_passed &=
       test_gl_patch_cue(); // a lib.gl patch as a cue, through the registry (hidden window)
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)

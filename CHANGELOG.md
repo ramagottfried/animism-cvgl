@@ -6,6 +6,29 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-13 — cues by name
+
+A cue file can be loaded by name, whether `set-cue-order` lists it or not:
+
+- `c test-speakers` or `c dev/foo` in `lua_cli`; `/cue "dev/foo"` over OSC; `"default_cue":
+  "test-speakers"` in the config's `lua` block (a number still works).
+- A name is found in the project's cue folder, then in the new `lua-lib/cues/`, which holds cues any
+  project can use. `dev/foo`, `dev/foo.lua` and `dev.foo` are one cue. A name with no file, or one
+  leaving those folders (`..`, absolute), is refused and the running cue keeps running.
+- A cue the order does not list has number 0 (`/anim/cue/current`, the prompt). `n` from it goes to
+  cue 1.
+- The current cue is held by name: a save, an SC boot or `r` loads that file again, so editing
+  `set-cue-order` while on a cue no longer lands you on whichever file now sits at your number.
+- Cue names are no longer looked up through `package.path`, so a cue named like a library module
+  (`gl`, `easing`) loads the cue file.
+- Saving a file in `lua-lib/cues/` reloads the current cue.
+- Config: a relative `lua.cue_directory` containing `cues` that does not exist is still taken as
+  project-relative; other paths containing `cues` (`lua-lib/cues`) now resolve like any repo path.
+- `CueRunner`'s constructor takes `sharedCueDirectory` after `cueDirectory`; `CueManager:load_cue`
+  and `name_at` are replaced by `lookup` and `load`.
+
+Plan: `docs/cue-by-name-plan.md`.
+
 ## 2026-12-11 — editor help for the GL patch
 
 A `lib.gl` patch now gets the help the SC patch has, in any editor running lua_ls:

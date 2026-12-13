@@ -60,6 +60,8 @@ struct AppConfig {
     std::string cue_directory;
     std::string cue_order_file;
     int default_cue = 0;
+    // lua.default_cue given as a cue name instead of a number; empty when it is a number.
+    std::string default_cue_name;
     int clock_rate = 1000;
     std::vector<std::string> package_paths;
 

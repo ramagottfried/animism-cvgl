@@ -1069,10 +1069,12 @@ void LuaCoreProcess::updateSettingsBaseline()
   m_hasBaseline = true;
 
   const int cue = m_show_runner->currentCue();
-  const auto names = m_show_runner->cueNames();
-  const std::string name = (cue >= 1 && (size_t)cue <= names.size()) ? names[cue - 1] : "";
-  m_baselineLabel = "cue " + std::to_string(cue) + (name.empty() ? "" : " (" + name + ")") +
-                    ", taken " + localClock();
+  const std::string name = m_show_runner->currentCueName();
+  if (cue >= 1)
+    m_baselineLabel = "cue " + std::to_string(cue) + (name.empty() ? "" : " (" + name + ")");
+  else
+    m_baselineLabel = "cue " + (name.empty() ? std::to_string(cue) : name);
+  m_baselineLabel += ", taken " + localClock();
 }
 
 std::string LuaCoreProcess::baselineLine() const

@@ -14,22 +14,24 @@ Facts below about the current code come from an audit of it on 2026-11-16 (file:
 day). The send/receive cleanup in `docs/osc-routing-plan.md` is on hold; this design is kept out
 of its way (see "Relation to osc-routing-plan").
 
-## Cue control: the existing `/cue n`, unchanged
+## Cue control: `/cue n` or `/cue "<name>"`
 
 A listener changes cue by sending plain `/cue n` (int32) to the app's `osc.receive_port`, the
-same message zhdk, `cvgl_main` and `lua_cli` send. Step +1/−1 is computed by the listener from
-the last `/anim/cue/current`. No new control message, nothing new in `CueRunner`'s cue
-switching.
+same message `lua_cli` sends; `/cue "<name>"` (a string) enters a cue by name
+(`docs/cue-by-name-plan.md`). Step +1/−1 is computed by the listener from the last
+`/anim/cue/current`. No control message of its own.
 
-How `/cue` behaves today (`CueRunner::oscToLua`, `src/lua/CueRunner.cpp:411-432`), and so what a
-listener must respect:
+How `/cue` behaves (`CueRunner::oscToLua`), and so what a listener must respect:
 
 - It is not intercepted before Lua: `/cue` also reaches the new cue's `update()` as an event and
   is merged into `state`.
 - A value equal to the current cue does nothing to the cue (the tick still runs).
-- **Only send an int that is in `/anim/cue/list`.** A float is truncated; a string or a missing
+- **A string is a cue name** (`/cue "test-speakers"`, `/cue "dev/foo"`): a file in the cue folder
+  or `lua-lib/cues/`, listed in the cue order or not. A listed cue is entered by its number; an
+  unlisted one has number 0 in `/anim/cue/current`. A name with no file changes nothing.
+- **Send an int that is in `/anim/cue/list`, or a name.** A float is truncated; a missing
   argument reads as 0. Cue 0 or a number with no cue closes the running cue and leaves none
-  loaded (`loadCue` has already called `close()` and dropped the refs, `:572-590`). Keyboard and
+  loaded (`loadCue` has already called `close()` and dropped the refs). Keyboard and
   MIDI guard `< 1`; the OSC path does not. A guard in the app is a separate, small fix (see Open).
 
 ## Transport
@@ -61,7 +63,7 @@ listener must respect:
 |---|---|---|
 | `/anim/hello` | `receivePort:i projectDir:s` | at startup, then once a second (heartbeat) |
 | `/anim/cue/list` | `name:s ...` (index 0 = cue 1) | at startup, after any cue load that changed it, in a snapshot |
-| `/anim/cue/current` | `number:i name:s loaded:i` | every time a cue is loaded, in a snapshot |
+| `/anim/cue/current` | `number:i name:s loaded:i` | every time a cue is loaded, in a snapshot; number 0 is a cue not in the order |
 | `/anim/midi/<device>` | `open:i port:s mapPath:s` | when ports are opened (startup), in a snapshot |
 | `/anim/video/<id>` | `name:s type:s found:i active:i w:i h:i` | at startup, in a snapshot |
 | `/anim/bye` | none | on clean shutdown |
@@ -84,7 +86,7 @@ listener must respect:
 | address | args | effect |
 |---|---|---|
 | `/anim/query` | none | the app sends one snapshot bundle (everything above except `/anim/bye`) to **every** status destination |
-| `/cue` | `n:i` | the existing cue switch, above |
+| `/cue` | `n:i` or `name:s` | the existing cue switch, above |
 
 The reply goes to all destinations, not to the asker, because the receive loop does not record
 who sent a packet (`recvfrom(..., NULL, NULL)`, `cvglUDPServer.cpp:579`). The snapshot is small
@@ -116,10 +118,11 @@ and only sent on request, so the other listeners getting it too costs nothing.
   still in flight during shutdown cannot make the app look connected again.
 - Every load sends `/anim/cue/current`, then offers the cue list; the sender sends the list only
   when it differs from the last one sent. A cue number with no cue (or Lua that failed) reports
-  `loaded` 0; `name` is the order file's entry, or "" when there is none.
-- The embedded `CueManager` Lua reads the order file in `load_order`, which `load_cue` calls first
-  (the same read it did inline before) and `CueRunner` calls once at startup, so the list is known
-  before the first cue loads. `name_at` and `names` only read the stored order.
+  `loaded` 0; `name` is the cue's canonical name (the order file's entry, or the name a cue not in
+  the order was entered by), or "" when a number has no cue.
+- The embedded `CueManager` Lua reads the order file in `load_order`, which `load` and `lookup` call
+  first and `CueRunner` calls once at startup, so the list is known before the first cue loads.
+  `names` only reads the stored order.
 - MIDI: `MidiManager::openPorts` returns a `PortResult` (device, open, matched port) per requested
   device. `mapPath` is the `ui.midi` path from config, as rebased by `ConfigLoader`.
 - Cameras: `updateCameraStatus` has one call site (`initGui`, once at startup), so camera status

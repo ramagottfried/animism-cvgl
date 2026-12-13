@@ -31,10 +31,13 @@ class SuperColliderManager;
 class CueRunner
 {
 public:
-  // `cueDirectory` goes on the Lua package path. `watchDirectory` is watched, recursive: a .lua
-  // modified anywhere under it reloads the current cue. Empty: no watcher.
+  // `cueDirectory` goes on the Lua package path. `sharedCueDirectory` (lua-lib/cues: cues any
+  // project can use) is where a cue name is looked for after `cueDirectory`, and is watched too;
+  // empty or not a directory: unused. `watchDirectory` is watched, recursive: a .lua modified
+  // anywhere under it reloads the current cue. Empty: no watcher.
   explicit CueRunner(SuperColliderManager *scManager, const std::vector<std::string> &packagePaths,
-                     const std::string &cueDirectory, const std::string &watchDirectory,
+                     const std::string &cueDirectory, const std::string &sharedCueDirectory,
+                     const std::string &watchDirectory,
                      const std::string &cueOrderFile, int defaultCueNumber,
                      int defaultClockRate = 0, const std::vector<std::string> &midiDevices = {});
   ~CueRunner();
@@ -45,8 +48,8 @@ public:
   // setProcessorChangedFn).
   void frameDataToLua(AnalysisData &data, MapOSC &output);
 
-  // An incoming OSC bundle as an "osc" tick. A "/cue" message switches cue first, and the
-  // bundle is merged into the cue's `state` afterwards.
+  // An incoming OSC bundle as an "osc" tick. A "/cue" message (a number, or a cue's name)
+  // switches cue first, and the bundle is merged into the cue's `state` afterwards.
   void oscToLua(const MapOSC &inputBundle);
 
   // Load MIDI mapping from Lua file for one device (the config key it was opened under)
@@ -85,6 +88,9 @@ public:
   {
     return m_currentCueNumber.load();
   }
+
+  // The canonical name of the current cue ("" when a number with no cue was entered, or none).
+  std::string currentCueName();
 
   // Reload the current cue from disk (what the keyboard map's reload_cue does).
   void reloadCue();
@@ -125,10 +131,10 @@ public:
   void setGlSettings(const std::vector<std::string> &addresses,
                      const std::map<std::string, std::vector<std::string>> &operations);
 
-  // Called at the end of every loadCue with the cue number, its name from the cue order ("" if
-  // none) and whether its Lua loaded. Runs under the Lua lock, on whichever
-  // thread loaded the cue, so it must be quick and must not call back into the runner except
-  // cueNames(). Set it before the first cue loads.
+  // Called at the end of every loadCue with the cue number (0: not in the cue order), its
+  // canonical name ("" if there is none) and whether its Lua loaded. Runs under the Lua lock, on
+  // whichever thread loaded the cue, so it must be quick and must not call back into the runner
+  // except cueNames(). Set it before the first cue loads.
   using StatusCallback =
       std::function<void(int number, const std::string &name, bool loaded)>;
   void setStatusCallback(StatusCallback cb)
@@ -165,17 +171,23 @@ private:
   std::unique_ptr<efsw::FileWatcher> m_fileWatcher;
   std::unique_ptr<CueFileWatcher> m_cueFileListener;
   efsw::WatchID m_cueWatchId;
+  efsw::WatchID m_sharedCueWatchId = 0;
   std::atomic<bool> m_cueNeedsReload = false;
   std::string m_cueDirectory;
   std::string m_cueOrderFile;
+  std::string m_sharedCueDirectory;
 
   bool initializeCueSystem(const std::vector<std::string> &packagePaths, int defaultCueNumber);
   // callClose false: the old cue's voices are already gone (an SC boot cleared
   // them), so its close() has nothing to end and would only warn about unknown keys.
-  void loadCue(int cueNumber, bool callClose = true);
-  void reportCueLoaded(int cueNumber, bool loaded);
+  // Loads the cue held by m_currentCueName / m_currentCueNumber, and stores the name and number
+  // the load reports.
+  void loadCue(bool callClose = true);
+  void reportCueLoaded(bool loaded);
   void callCueManager(const char *method); // a no-argument CueManager method; hold m_luaLock once threads run
-  std::string cueNameAt(int cueNumber);
+  // False until a cue was entered.
+  bool cueEverEntered() const;
+  std::string currentCueLabel() const;
   // True when there is no init or it ran without an error.
   bool callCueInit(int initFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
   void callCueClose(int closeFnRef, MapOSC &outputBundle, MapOSC &stateCache, double pieceTime);
@@ -198,6 +210,11 @@ private:
   // Switch to another cue: its init runs on the next tick, with cueTime and `state` starting
   // over. Caller holds m_luaLock.
   void enterCue(int cueNumber);
+  // Switch to a cue that is not in the cue order, by canonical name (its number is 0).
+  void enterCueNamed(const std::string &cueName);
+  void enterCueAs(const std::string &cueName, int cueNumber);
+  // A /cue string: looks the name up, then enters it by number when listed or by name.
+  void enterCueByName(const std::string &name);
 
   void processMidiMessage(const MidiMessage &msg);
   // A MIDI map's action string: "/cue +1", "/cue -1" or "/cue 5". Caller holds m_luaLock.
@@ -212,6 +229,8 @@ private:
   std::atomic<int> m_cueUpdateFnRef = LUA_NOREF;
   std::atomic<int> m_cueCloseFnRef = LUA_NOREF;
   std::atomic<int> m_currentCueNumber = 0;
+  // Canonical name of the cue entered or loaded. Guarded by m_luaLock.
+  std::string m_currentCueName;
   std::atomic<bool> m_isNewCue = false;
   // The last loadCue's file loaded. Guarded by m_luaLock.
   bool m_cueLoaded = false;

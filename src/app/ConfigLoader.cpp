@@ -312,8 +312,19 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
 
     // Lua
     if (config.contains("lua")) {
-        outConfig.cue_directory = rebasePath(config["lua"].value("cue_directory", ""), projectRoot);
-        outConfig.default_cue = config["lua"].value("default_cue", 0);
+        const std::string cueDir = config["lua"].value("cue_directory", "");
+        outConfig.cue_directory = rebasePath(cueDir, projectRoot);
+        // A cue folder named "...cues..." that does not exist yet still belongs to the project.
+        if (!cueDir.empty() && !projectRoot.empty() && fs::path(cueDir).is_relative() &&
+            cueDir.find("cues") != std::string::npos &&
+            !fs::exists(fs::path(projectRoot) / cueDir)) {
+            outConfig.cue_directory = (fs::path(projectRoot) / cueDir).string();
+        }
+        if (config["lua"].contains("default_cue") && config["lua"]["default_cue"].is_string()) {
+            outConfig.default_cue_name = config["lua"]["default_cue"].get<std::string>();
+        } else {
+            outConfig.default_cue = config["lua"].value("default_cue", 0);
+        }
         outConfig.clock_rate = config["lua"].value("clock_rate", 1000);
         
         if (config["lua"].contains("cue_order_file")) {
@@ -424,9 +435,6 @@ std::string ConfigLoader::rebasePath(const std::string& p, const std::string& pr
         fs::path projected_check = fs::path(projectRoot) / check_fs_path;
 
         if (fs::exists(projected_check)) return projected.string();
-
-        // Special case: 'cues' likely wants projection even if empty
-        if (p.find("cues") != std::string::npos) return projected.string();
 
         // 2. Try Repo Root
         fs::path proj_root_fs(projectRoot);

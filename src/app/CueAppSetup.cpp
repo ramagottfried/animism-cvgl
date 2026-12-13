@@ -1,5 +1,6 @@
 #include "app/CueAppSetup.hpp"
 
+#include "app/ConfigLoader.hpp"
 #include "io/OscRouting.hpp"
 
 #include <filesystem>
@@ -76,7 +77,9 @@ std::unique_ptr<CueRunner> newCueRunner(SuperColliderManager &sc, const AppConfi
   // file name), the cue directory.
   const std::string &watchDirectory = projectRoot.empty() ? config.cue_directory : projectRoot;
   auto runner = std::make_unique<CueRunner>(
-      &sc, config.package_paths, config.cue_directory, watchDirectory, config.cue_order_file,
+      &sc, config.package_paths, config.cue_directory,
+      ConfigLoader::rebasePath("lua-lib/cues", projectRoot), watchDirectory,
+      config.cue_order_file,
       0, // No start cue here: startDefaultCue does it, once the sender is wired.
       config.clock_rate, devices);
 
@@ -129,11 +132,13 @@ void connectAppStatus(AppStatus &status, CueRunner &runner, const AppConfig &con
 
 void startDefaultCue(CueRunner &runner, const AppConfig &config)
 {
-  if (config.default_cue <= 0)
-    return;
-
   MapOSC startCue;
-  startCue.addMessage("/cue", config.default_cue);
+  if (!config.default_cue_name.empty())
+    startCue.addMessage("/cue", config.default_cue_name);
+  else if (config.default_cue > 0)
+    startCue.addMessage("/cue", config.default_cue);
+  else
+    return;
   runner.oscToLua(startCue);
 }
 
