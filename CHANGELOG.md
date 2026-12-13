@@ -8,10 +8,11 @@ Open items are collected in [Future improvements](#future-improvements) at the e
 
 ## 2026-12-13 — the cue list
 
-The inspector in `lua_core` has a "Cues" list: the current cue first as `0  <name>` when it is in
-neither list, the cue order (`<n>  <name>`), then the cues in `lua-lib/cues` by canonical name.
-Clicking a row enters that cue (as `/cue <n>` or `/cue "<name>"`); clicking the highlighted row
-does nothing. The console's `l` prints the same list, `*` marking the current row.
+The inspector in `lua_core` has a "Cue" menu at the top. Closed, it shows the current cue; open, it
+lists the current cue first as `0  <name>` when it is in neither list, the cue order
+(`<n>  <name>`), then the cues in `lua-lib/cues` by canonical name. Choosing an entry enters that
+cue (as `/cue <n>` or `/cue "<name>"`); choosing the current one does nothing. The console's `l`
+prints the same list, `*` marking the current cue.
 
 - `CueRunner::cueList()` returns a `CueList` snapshot (`src/lua/CueList.hpp`) under a mutex of its
   own, never the Lua lock, so the render thread does not wait on a tick. The order, number and

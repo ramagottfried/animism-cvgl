@@ -71,8 +71,8 @@ public:
     // never in the recording or on a projector whose GUI is hidden). Main thread.
     void setRecordedSeconds(std::optional<double> seconds) { m_recorded_seconds = seconds; }
 
-    // The inspector's "Cues" list: the snapshot to show (per frame, before drawInspector), and
-    // the row clicked since the last call, if any. Main thread.
+    // The inspector's "Cue" menu: the snapshot to show (per frame, before drawInspector), and
+    // the entry chosen since the last call, if any. Main thread.
     void setCueList(const CueList& list) { m_cue_list = list; }
     std::optional<CuePick> takeCuePick() { return std::exchange(m_cue_pick, std::nullopt); }
 
@@ -214,5 +214,5 @@ private:
     std::optional<double> m_recorded_seconds;
     CueList m_cue_list;
     std::optional<CuePick> m_cue_pick;
-    void drawCueList();
+    void drawCueMenu();
 };

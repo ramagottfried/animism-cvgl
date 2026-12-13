@@ -170,15 +170,17 @@ just arrived: it is a snapshot of now, not a change event.
 
 ### GUI
 
-- A "Cues" collapsing header, open by default, at the top of the inspector (before the
-  "Parameters" separator). In a child region that scrolls past ~12 rows:
+- A "Cue" menu (an ImGui combo) at the top of the inspector (before the "Parameters" separator).
+  Closed, it shows the current cue (`<n>  <name>`, `0  <name>`, a shared name, or `(none)`). Open,
+  it lists (changed 2026-12-13, after use, from a list always shown; see "Decided against"):
   - the current cue first, as `0  <name>`, only when it is in neither list;
   - the order: `<n>  <name>` per entry (an entry listed twice shows twice);
   - `SeparatorText("lua-lib/cues")`, then each shared name.
-  - Highlighted: the order row `number` when `number > 0`; otherwise the row whose name is `name`.
-- **A click on any row but the current one** records a pick: `{ number, name }` (number for an
-  order row, 0 otherwise). Clicking the current row does nothing (`r` restarts a cue; a stray click
-  in a show must not).
+  - Highlighted, and scrolled to on opening: the order entry `number` when `number > 0`;
+    otherwise the entry whose name is `name`.
+- **Choosing any entry but the current one** records a pick: `{ number, name }` (number for an
+  order entry, 0 otherwise). Choosing the current one does nothing (`r` restarts a cue; a stray
+  click in a show must not).
 - `GUI::setCueList(const CueList &)` per frame before `drawInspector`;
   `std::optional<CuePick> GUI::takeCuePick()` after `buildFrame`. `LuaCoreProcess::draw` sends the
   pick as `/cue <number>` or `/cue "<name>"` through `m_show_runner->oscToLua`, on the window
@@ -214,4 +216,7 @@ after entering an unlisted cue, `number == 0` and `name` is it.
   have to pass through it. `rlwrap` covers history and editing.
 - **Routing console OSC through the UDP thread** (sending to the app's own port): not needed once
   `receivedBundle`'s parts were checked safe from two threads.
+- **The cue list always shown** (a collapsing header over a region scrolling past ~12 rows): built
+  first, and took too much of the inspector. The menu is one line closed, and entering a cue
+  takes two clicks, which also makes a stray one harmless.
 - **The GUI calling `cueNames()` per frame**: it takes the Lua lock on the render thread.

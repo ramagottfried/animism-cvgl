@@ -913,51 +913,47 @@ void GUI::update(MapOSC& bundle, bool fresh)
     if (!m_plot_paused) m_plot_store.prune(m_plot_store.now() - m_plot_window_s);
 }
 
-// The cue rows: the current cue when it is in neither list, the cue order, then lua-lib/cues.
-// Clicking a row but the highlighted one records a pick.
-void GUI::drawCueList()
+// The cue menu. Closed, it shows the current cue; open, it lists the current cue when it is in
+// neither list, the cue order, then lua-lib/cues. Choosing an entry but the current one records a
+// pick.
+void GUI::drawCueMenu()
 {
-    if (!ImGui::CollapsingHeader("Cues", ImGuiTreeNodeFlags_DefaultOpen)) return;
-
     const CueList& list = m_cue_list;
     const bool unlisted =
         list.number == 0 && !list.name.empty() &&
         std::find(list.shared.begin(), list.shared.end(), list.name) == list.shared.end();
-    const size_t rows = list.order.size() + list.shared.size() + (unlisted ? 1 : 0);
-    const size_t shown = std::min<size_t>(rows, 12);
-    const float height = shown * ImGui::GetTextLineHeightWithSpacing() +
-                         (list.shared.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing()) +
-                         ImGui::GetStyle().WindowPadding.y * 2;
 
-    ImGui::BeginChild("##cuelist", ImVec2(0, height), ImGuiChildFlags_Borders);
+    std::string preview = "(none)";
+    if (list.number > 0)
+        preview = std::to_string(list.number) + "  " +
+                  (list.number <= static_cast<int>(list.order.size()) ? list.order[list.number - 1]
+                                                                       : "?");
+    else if (!list.name.empty())
+        preview = (unlisted ? "0  " : "") + list.name;
+
+    if (!ImGui::BeginCombo("Cue", preview.c_str(), ImGuiComboFlags_HeightLarge)) return;
+
+    // Each entry under its own ID: an order may list a cue twice, under the same label.
     int id = 0;
-    if (unlisted)
+    auto entry = [&](const std::string& label, bool current, const CuePick& pick)
     {
         ImGui::PushID(id++);
-        ImGui::Selectable(("0  " + list.name).c_str(), true); // the current cue: a click does nothing
+        if (ImGui::Selectable(label.c_str(), current) && !current) m_cue_pick = pick;
+        if (current) ImGui::SetItemDefaultFocus(); // opens scrolled to the current cue
         ImGui::PopID();
-    }
+    };
+    if (unlisted) entry("0  " + list.name, true, {});
     for (size_t i = 0; i < list.order.size(); ++i)
     {
         const int n = static_cast<int>(i) + 1;
         const bool current = list.number > 0 ? n == list.number
                                              : (!list.name.empty() && list.order[i] == list.name);
-        ImGui::PushID(id++);
-        if (ImGui::Selectable((std::to_string(n) + "  " + list.order[i]).c_str(), current) &&
-            !current)
-            m_cue_pick = CuePick{n, ""};
-        ImGui::PopID();
+        entry(std::to_string(n) + "  " + list.order[i], current, {n, ""});
     }
     if (!list.shared.empty()) ImGui::SeparatorText("lua-lib/cues");
     for (const std::string& name : list.shared)
-    {
-        const bool current = list.number == 0 && name == list.name;
-        ImGui::PushID(id++);
-        if (ImGui::Selectable(name.c_str(), current) && !current)
-            m_cue_pick = CuePick{0, name};
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
+        entry(name, list.number == 0 && name == list.name, {0, name});
+    ImGui::EndCombo();
 }
 
 void GUI::drawInspector(MapOSC& bundle)
@@ -978,7 +974,7 @@ void GUI::drawInspector(MapOSC& bundle)
             ImGui::TextColored(ImVec4(1.0f, 0.2f, 0.2f, 1.0f), "REC %ld:%02ld", s / 60, s % 60);
         }
 
-        drawCueList();
+        drawCueMenu();
 
         // --- Parameter Sections ---
         ImGui::SeparatorText("Parameters");
