@@ -345,6 +345,16 @@ bool CueRunner::evalLua(const std::string &code)
   return ok;
 }
 
+bool CueRunner::globalIsNil(const std::string &name)
+{
+  std::lock_guard<std::recursive_mutex> lock(m_luaLock);
+  lua_State *L = m_luaWrapper->ptr();
+  lua_getglobal(L, name.c_str());
+  const bool isNil = lua_isnil(L, -1);
+  lua_pop(L, 1);
+  return isNil;
+}
+
 bool CueRunner::isReservedKey(int glfwKey) const
 {
   return m_keyboardParser.isReserved(glfwKey);

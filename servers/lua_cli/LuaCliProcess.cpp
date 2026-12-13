@@ -10,6 +10,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -111,6 +112,20 @@ static void pressKeys(CueRunner &runner, const std::string &names)
   }
 }
 
+// A bare "g" is Lua -- an unset global, so it prints nil and nothing else -- when the
+// user almost always meant ".g". True for one word that is a key name, not reserved for
+// cue nav, and not a Lua global (a cue that sets a global `g` gets no hint).
+static bool looksLikeKeyPress(CueRunner &runner, const std::string &line)
+{
+  if (line.empty() || std::isdigit(static_cast<unsigned char>(line[0])))
+    return false;
+  for (const char c : line)
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_')
+      return false;
+  const int key = KeyboardParser::luaKeyToGlfw(line);
+  return key >= 0 && !runner.isReservedKey(key) && runner.globalIsNil(line);
+}
+
 static void printHelp()
 {
   std::cout
@@ -158,7 +173,11 @@ bool LuaCliProcess::handleCommand(const std::string &raw)
     }
   }
   else
+  {
     m_show_runner->evalLua(line);
+    if (looksLikeKeyPress(*m_show_runner, line))
+      std::cerr << "(to press the key: ." << line << ")" << std::endl;
+  }
   return true;
 }
 

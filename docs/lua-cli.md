@@ -58,7 +58,8 @@ cue 1> .space        -- named keys
 Each key arrives as a press (`/key/state 1`) then a release (`/key/state 0`), as the window
 sends them. The names are those `keyboard_map.lua` uses: `a`–`z`, `0`–`9`, `space`, `enter`,
 `escape`, `tab`, `backspace`, `left`, `right`, `up`, `down`, `=`, `-`, `[`, `]`.
-A plain number is a cue change; `.1` presses the 1 key.
+A plain number is a cue change; `.1` presses the 1 key. A key name typed without the `.`
+(`g`) is Lua, an unset global; the CLI prints `(to press the key: .g)` after the `nil`.
 
 `lua_cli` does not load `keyboard_map.lua`, so unlike in the window no key is held back for cue
 navigation: every key reaches the cue.
