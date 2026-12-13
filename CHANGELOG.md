@@ -6,6 +6,22 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-13 — the cue console, in `lua_core` too
+
+`lua_cli`'s prompt is now `cue_app::CueConsole` (`src/app/CueConsole.{hpp,cpp}`), a thread both apps
+run when stdin is a terminal (`rlwrap ./launch_animism.sh sc-dev`). Commands as in `docs/lua-cli.md`.
+
+- **`/address args` lines** are an OSC message handled as if it had arrived on the OSC port:
+  `/gl/lumakey/tol 0.3`, `/cue "dev/foo"`, `/anim/...`. An integer token is int32, another number
+  a float, anything else a string (`"two words"` keeps spaces). A malformed line prints its error
+  and sends nothing.
+- **`q` and Ctrl-D no longer quit.** `q` is Lua like any other line. Ctrl-D closes the console
+  (`console closed; Ctrl-C quits`); Ctrl-C quits both apps, gracefully.
+- Reading is `select()` on stdin and a wake pipe, not `std::getline`. `RestartCalls` is gone:
+  `installShutdownSignals()` always installs with `SA_RESTART`. `lua_cli`'s `repl()` is `run()`,
+  which waits for Ctrl-C/SIGTERM; with no terminal it runs with no console.
+- `lua_core` stops the console first in `stop()`, before freeing the app's voices.
+
 ## 2026-12-13 — cues by name
 
 A cue file can be loaded by name, whether `set-cue-order` lists it or not:

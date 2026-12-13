@@ -11,7 +11,7 @@ int main(int argc, char *argv[])
 
   // Before anything is constructed, so a Ctrl-C during a slow camera open is caught too: it
   // flips the flag, init finishes, and run() falls straight through to stop().
-  cue_app::installShutdownSignals(cue_app::RestartCalls::Yes);
+  cue_app::installShutdownSignals();
 
   LuaCoreProcess app;
 

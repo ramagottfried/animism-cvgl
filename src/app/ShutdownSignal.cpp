@@ -33,13 +33,13 @@ void handleShutdownSignal(int sig)
 }
 } // namespace
 
-void installShutdownSignals(RestartCalls restart)
+void installShutdownSignals()
 {
   struct sigaction sa;
   std::memset(&sa, 0, sizeof(sa));
   sa.sa_handler = handleShutdownSignal;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = (restart == RestartCalls::Yes) ? SA_RESTART : 0;
+  sa.sa_flags = SA_RESTART;
 
   sigaction(SIGINT, &sa, nullptr);
   sigaction(SIGTERM, &sa, nullptr);

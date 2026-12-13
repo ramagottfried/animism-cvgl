@@ -16,6 +16,7 @@
 #include "io/MapOSC.hpp"
 #include "lua/SettingsDump.hpp"
 #include "app/AppStatus.hpp"
+#include "app/CueConsole.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "utils/SwapBuffer.hpp"
 #include "cv/AnalysisData.hpp"
@@ -154,6 +155,8 @@ private:
   std::unique_ptr<Recorder> m_recorder;
   // After m_recorder: destroyed before it, the scene and `context`.
   std::unique_ptr<Views> m_views;
+  // After the runner and the scene it reaches: destroyed before them. Stopped first in stop().
+  std::unique_ptr<cue_app::CueConsole> m_console;
   // Read only by run(): whether this pass's draw() rendered a screen for the views to show.
   bool m_present_picture = false;
 

@@ -33,6 +33,7 @@ using json = nlohmann::json;
 #include "params/ParameterHelpers.hpp"
 #include "lua/SettingsDump.hpp"
 #include "app/AppStatus.hpp"
+#include "app/CueConsole.hpp"
 #include "sc/SuperColliderManager.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
@@ -3105,6 +3106,122 @@ static bool test_cue_by_name()
 
   if (ok)
     std::cout << "OK: cue by name." << std::endl;
+  return ok;
+}
+
+// The cue console: parseOscLine, and a console reading a pipe.
+static bool test_cue_console()
+{
+  std::cout << "\n--- Testing the cue console ---" << std::endl;
+  bool ok = true;
+  auto check = [&](bool c, const char *what)
+  {
+    if (!c)
+    {
+      std::cerr << "FAILED (cue console): " << what << std::endl;
+      ok = false;
+    }
+  };
+
+  {
+    std::string err;
+    auto m = cue_app::parseOscLine("/a 3 -2 0.5 .5 1e3 word \"two words\"", &err);
+    check(m.has_value(), "a line of every token kind parses");
+    if (m)
+    {
+      const auto &v = m->at("/a");
+      check(v.size() == 7, "seven arguments");
+      if (v.size() == 7)
+      {
+        const std::vector<char> want = {'i', 'i', 'f', 'f', 'f', 's', 's'};
+        check(v.typetags() == want, "int, int, float, float, float, string, string");
+        check(v.get<int32_t>(0) == 3 && v.get<int32_t>(1) == -2, "the ints' values");
+        check(v.get<float>(2) == 0.5f && v.get<float>(3) == 0.5f && v.get<float>(4) == 1000.f,
+              "the floats' values");
+        check(v.get<std::string>(5) == "word" && v.get<std::string>(6) == "two words",
+              "the strings' values, quotes keeping spaces");
+      }
+    }
+    auto bare = cue_app::parseOscLine("/a", &err);
+    check(bare.has_value() && bare->addressExists("/a") && bare->at("/a").size() == 0,
+          "an address alone is a message with no atoms");
+    err.clear();
+    check(!cue_app::parseOscLine("/a \"open", &err).has_value() && !err.empty(),
+          "an unterminated quote is an error");
+    err.clear();
+    check(!cue_app::parseOscLine("/a 99999999999", &err).has_value() && !err.empty(),
+          "an integer out of int32 range is an error");
+  }
+
+  TempCueDir dir("console");
+  dir.write("set-cue-order.lua", "return {}\n");
+  CueRunner runner(nullptr, {}, dir.path.string(), "", "", "set-cue-order", 0, 0, {});
+  runner.setOSCSender([](MapOSC &) {});
+
+  auto waitFor = [](auto pred)
+  {
+    for (int i = 0; i < 200 && !pred(); ++i)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return pred();
+  };
+
+  {
+    int fds[2];
+    check(pipe(fds) == 0, "pipe");
+    std::mutex mtx;
+    std::vector<MapOSC> got;
+    cue_app::CueConsole console(runner,
+                                [&](MapOSC &b)
+                                {
+                                  std::lock_guard<std::mutex> lock(mtx);
+                                  got.push_back(b);
+                                });
+    console.start(fds[0]);
+
+    const std::string lines = "/x 1\nconsole_probe = 7\n";
+    check(::write(fds[1], lines.data(), lines.size()) == static_cast<ssize_t>(lines.size()),
+          "write to the pipe");
+    check(waitFor([&] { return !runner.globalIsNil("console_probe"); }),
+          "a Lua line sets its global");
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      check(got.size() == 1 && got[0].addressExists("/x") && got[0].at("/x").size() == 1 &&
+                got[0].at("/x").typetag(0) == 'i' && got[0].at("/x").get<int32_t>(0) == 1,
+            "/x 1 reached receive once with one int");
+    }
+
+    // Closing the write end ends the thread; stop() then joins at once.
+    ::close(fds[1]);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto t0 = std::chrono::steady_clock::now();
+    console.stop();
+    check(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1),
+          "stop() after the input closed returns promptly");
+    console.stop(); // idempotent
+    ::close(fds[0]);
+  }
+
+  {
+    int fds[2];
+    check(pipe(fds) == 0, "second pipe");
+    cue_app::CueConsole console(runner, [](MapOSC &) {});
+    console.start(fds[0]);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto t0 = std::chrono::steady_clock::now();
+    console.stop();
+    check(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(1),
+          "stop() on a console blocked with nothing written returns promptly");
+    ::close(fds[0]);
+    ::close(fds[1]);
+  }
+
+  {
+    cue_app::CueConsole never(runner, [](MapOSC &) {});
+    never.stop(); // never started: a no-op
+  }
+
+  if (ok)
+    std::cout << "OK: cue console." << std::endl;
   return ok;
 }
 
@@ -10347,6 +10464,7 @@ int main()
   all_tests_passed &= test_gl_scene_defaults(); // only the frame on, parameter round trip (hidden window)
   all_tests_passed &= test_cue_start();         // the cue start: reset and clear join its tick
   all_tests_passed &= test_cue_by_name();       // /cue "<name>": cues by name, listed or not
+  all_tests_passed &= test_cue_console();       // the console: /address lines, Lua, stop()
   all_tests_passed &=
       test_gl_patch_cue(); // a lib.gl patch as a cue, through the registry (hidden window)
   all_tests_passed &= test_gl_feedback();                // GL feedback loop readback (hidden window)

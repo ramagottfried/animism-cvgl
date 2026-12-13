@@ -34,9 +34,16 @@ The prompt shows the current cue: `cue 2>`, or `cue <name>>` for a cue the order
 | `n` / `p`      | next / previous cue (from an unlisted cue, `n` goes to cue 1)        |
 | `r`            | reload the current cue from disk                                     |
 | `.a`           | press and release `a`, delivered to the cue as a `"key"` event       |
+| `/gl/lumakey/tol 0.3` | an OSC message, handled as if it had arrived on the OSC port: `/anim/...` goes to the app, anything else reaches the cue as `"osc"` (in `lua_core`, `/gl/...` and `/cv/...` set the engine first). Numbers are int or float, `"..."` keeps spaces |
 | `h`            | print the command list                                               |
-| `q`, Ctrl-D, Ctrl-C | quit                                                            |
+| Ctrl-D         | close the console (the app keeps running)                            |
+| Ctrl-C         | quit                                                                 |
 | anything else  | run as Lua                                                           |
+
+`q` is not a command: it is Lua like any other line, so a stray `q` + Enter cannot end a show.
+The console reads stdin only when it is a terminal; without one `lua_cli` runs until Ctrl-C/SIGTERM.
+
+`lua_core` has the same console when started from a terminal: `rlwrap ./launch_animism.sh sc-dev`.
 
 Saving a cue file reloads it anyway, as in `lua_core`; `r` is for when you want to restart it
 without an edit.

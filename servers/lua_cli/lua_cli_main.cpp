@@ -9,7 +9,7 @@ int main(int argc, char *argv[])
 {
   std::cout << "[build] lua_cli " << cvgl::buildStamp() << std::endl;
 
-  cue_app::installShutdownSignals(cue_app::RestartCalls::No);
+  cue_app::installShutdownSignals();
 
   LuaCliProcess app;
 
@@ -20,7 +20,7 @@ int main(int argc, char *argv[])
     return -1;
   }
 
-  app.repl();
+  app.run();
   app.stop();
   return 0;
 }

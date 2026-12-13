@@ -25,6 +25,7 @@
 #include <glm/gtx/string_cast.hpp>
 #include <iostream>
 #include <set>
+#include <unistd.h>
 #include <vector>
 using json = nlohmann::json;
 
@@ -120,6 +121,12 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
   m_udp.start();
   m_status->start();
 
+  if (isatty(STDIN_FILENO))
+  {
+    m_console = std::make_unique<cue_app::CueConsole>(
+        *m_show_runner, [this](MapOSC &b) { receivedBundle(b); });
+    m_console->start(STDIN_FILENO);
+  }
   return true;
 }
 
@@ -467,7 +474,11 @@ void LuaCoreProcess::run()
 
 void LuaCoreProcess::stop()
 {
-  // First, while everything the getters read is still alive.
+  // First: a console command must not spawn a voice after the app's voices are freed.
+  if (m_console)
+    m_console->stop();
+
+  // Next, while everything the getters read is still alive.
   if (m_paramsReady)
   {
     std::string error;
