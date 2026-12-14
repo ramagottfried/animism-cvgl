@@ -156,9 +156,7 @@ Grep for anything still using the old keys:
     undeclared name ("hamr"), which must list the stages, buses and `~sends`;
   - `to` a `~sends` bus, still resolved as before;
   - a source with no `to`: no `out` set.
-- A stub test from the earlier session is at
-  `/private/tmp/claude-900963072/-Users-rgottfri-Documents-SuperCollider/3795aa6e-7a9b-4990-aba1-e362476a786c/scratchpad/chain_test.lua`.
-  It may be gone; `test_sc_lib.lua` is the permanent home, so add the cases there.
+- Add the cases to `test_sc_lib.lua`.
 - Run `luajit servers/tests/lua/test_sc_lib.lua`, `test_sequence.lua` and `test_cue_args.lua`.
   - **`test_cue_args` already fails at HEAD** with 2 errors, "no SynthDef 'gainsHoa3'" in
     `sc-2.lua`/`sc-3.lua`. That is not a regression.

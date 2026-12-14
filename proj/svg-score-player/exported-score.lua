@@ -12,13 +12,13 @@ return {
     pages = {
       {
         page = "system-test_dynamics-01",
-        source = "/Users/rgottfri/Documents/dev/svg-parse-to-data/scores/system-test_dynamics-01.svg",
+        source = "system-test_dynamics-01.svg",
         time = 0,
         duration = 36.5
       },
       {
         page = "system-test_dynamics-02",
-        source = "/Users/rgottfri/Documents/dev/svg-parse-to-data/scores/system-test_dynamics-02.svg",
+        source = "system-test_dynamics-02.svg",
         time = 36.5,
         duration = 62.5
       }

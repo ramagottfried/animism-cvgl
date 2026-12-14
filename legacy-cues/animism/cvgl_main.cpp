@@ -48,7 +48,7 @@ int main( void )
     cout << "blackmagic " << bm_cam.hasCamera() << " checking cv cam" << endl;
     cvglCVCamera cvcam(0);
 
-    //cvglVideoPlayer cvcam("/home/rama/opencv/doc/js_tutorials/js_assets/cup.mp4");
+    //cvglVideoPlayer cvcam("/path/to/opencv/doc/js_tutorials/js_assets/cup.mp4");
 
     if( bm_cam.hasCamera() )
     {
@@ -102,7 +102,7 @@ int main( void )
 
   //  app.context.setupWindow( 1920, 1080 );
     /*
-    std::string shader_path = "/home/rama/animism-cvgl/src/";
+    std::string shader_path = "/path/to/animism-cvgl/src/";
 
     if( !app.context.loadShaderFiles( shader_path + "vertex.vs", shader_path + "fragment.fs" ) ){
         cout << "failed to load shaders" << endl;
