@@ -82,7 +82,7 @@ private:
   int m_recv_fd = -1;
   int m_recv_port = 8888;
 
-  bool m_closing = false;
+  std::atomic<bool> m_closing{false};
 
   std::thread m_listenLoop;
 

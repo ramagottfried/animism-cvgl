@@ -316,29 +316,45 @@ void UDPServer::loop()
   std::vector<char> buf(kReceiveBufSize);
 
   fd_set readfds;
-  struct timeval timeout;
-  timeout.tv_sec = 0;
-  timeout.tv_usec = 1000;
-
   int selectN = m_recv_fd + 1;
 
   while (!m_closing && m_recv_fd > -1)
   {
-
     FD_ZERO(&readfds);
     FD_SET(m_recv_fd, &readfds);
 
-    if (select(selectN, &readfds, NULL, NULL, &timeout))
-    {
-      size_t read = recvfrom(m_recv_fd, buf.data(), kReceiveBufSize, 0, NULL, NULL);
+    // Set every pass: Linux's select overwrites it with the time left, which
+    // would leave it 0 after the first timeout and spin the loop.
+    struct timeval timeout;
+    timeout.tv_sec = 0;
+    timeout.tv_usec = 1000;
 
-      if (read)
-      {
-        MapOSC o;
-        o.inputOSC(read, buf.data());
-        if (m_receive_callback)
-          m_receive_callback(o);
-      }
+    int ready = select(selectN, &readfds, NULL, NULL, &timeout);
+    if (ready < 0)
+    {
+      // EINTR: a signal (Ctrl-C) landed on this thread. Treating it as "ready"
+      // would block in recvfrom on an empty socket, and close() could not join.
+      if (errno == EINTR || errno == EAGAIN)
+        continue;
+      perror("UDPServer::loop select");
+      break;
+    }
+    if (ready == 0)
+      continue;
+
+    ssize_t read = recvfrom(m_recv_fd, buf.data(), kReceiveBufSize, 0, NULL, NULL);
+    if (read < 0)
+    {
+      if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
+        perror("UDPServer::loop recvfrom");
+      continue;
+    }
+    if (read > 0)
+    {
+      MapOSC o;
+      o.inputOSC(read, buf.data());
+      if (m_receive_callback)
+        m_receive_callback(o);
     }
   }
 

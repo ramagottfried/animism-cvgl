@@ -6,6 +6,16 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-14 — Ctrl-C no longer hangs in an OSC listener
+
+The `UDPServer` listener thread (OSC in, and SuperCollider's replies) treated a failed `select()` as
+"a packet is waiting". When Ctrl-C or SIGTERM landed on that thread, `select()` returned `EINTR` and
+the thread blocked in `recvfrom()` on an empty socket, so shutdown could not join it until a packet
+arrived or a second Ctrl-C forced the quit. It now goes back round the loop on `EINTR`, stops on
+other `select()` errors, and skips a `recvfrom()` that failed rather than parsing its `-1` as a
+length. Also: the timeout is reset every pass (Linux's `select()` zeroes it, which spun a core), and
+the stop flag is atomic.
+
 ## 2026-12-13 — the cue list
 
 The inspector in `lua_core` has a "Cue" menu at the top. Closed, it shows the current cue; open, it
