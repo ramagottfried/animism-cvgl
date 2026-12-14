@@ -18,10 +18,14 @@ the `dnn` module), Eigen3 and LuaJIT. RtMidi and ImGui are fetched by CMake; efs
 in `extern/`.
 
 ```bash
-cmake -B build -DWITH_BLACKMAGIC=OFF   # ON needs the Blackmagic DeckLink SDK 12.4 beside the repo
+cmake -B build
 cmake --build build -j
-./launch_animism.sh <project>          # a folder under proj/, or a path to one
+./launch_animism.sh <project>   # a folder under proj/, or a path to one
 ```
+
+DeckLink capture cards need the Blackmagic DeckLink SDK, which is not included: CMake looks for it
+at `../Blackmagic DeckLink SDK 12.4` (set `-DDECKLINK_SDK_ROOT=<folder>` for another place) and
+builds without DeckLink when it is not there.
 
 Screen recording needs `ffmpeg` on `PATH`. The SuperCollider synth library the `sc-*` projects
 use lives in a separate repository, not yet published.

@@ -174,19 +174,26 @@ if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
 endif()
 
 # --- Handle Conditional Blackmagic SDK Dependency ---
+# The SDK is not in the repo: without it at DECKLINK_SDK_ROOT the build goes on without DeckLink.
+set(DECKLINK_SDK_ROOT "${PROJECT_SOURCE_DIR}/../Blackmagic DeckLink SDK 12.4"
+    CACHE PATH "Blackmagic DeckLink SDK folder (WITH_BLACKMAGIC)")
+if(CMAKE_SYSTEM_NAME MATCHES "Linux")
+    set(DECKLINK_PLATFORM_INCLUDE "${DECKLINK_SDK_ROOT}/Examples/Linux")
+    set(DECKLINK_SDK_INCLUDE_DIR "${DECKLINK_SDK_ROOT}/Linux/include")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Darwin")
+    set(DECKLINK_PLATFORM_INCLUDE "${DECKLINK_SDK_ROOT}/Examples/Mac")
+    set(DECKLINK_SDK_INCLUDE_DIR "${DECKLINK_SDK_ROOT}/Mac/include")
+endif()
+if(WITH_BLACKMAGIC AND NOT EXISTS "${DECKLINK_SDK_INCLUDE_DIR}/DeckLinkAPIDispatch.cpp")
+    message(WARNING "DeckLink SDK not found at ${DECKLINK_SDK_ROOT}: building without "
+                    "DeckLink. Set -DDECKLINK_SDK_ROOT=<folder>, or -DWITH_BLACKMAGIC=OFF "
+                    "to silence this.")
+    set(WITH_BLACKMAGIC OFF)
+endif()
+
 if(WITH_BLACKMAGIC)
     message(STATUS "Blackmagic support enabled")
     target_compile_definitions(libcvgl PUBLIC WITH_BLACKMAGIC)
-    # This path might need adjustment based on where you cloned the SDK
-    set(DECKLINK_SDK_ROOT "${PROJECT_SOURCE_DIR}/../Blackmagic DeckLink SDK 12.4")
-
-    if(CMAKE_SYSTEM_NAME MATCHES "Linux")
-        set(DECKLINK_PLATFORM_INCLUDE "${DECKLINK_SDK_ROOT}/Examples/Linux")
-        set(DECKLINK_SDK_INCLUDE_DIR "${DECKLINK_SDK_ROOT}/Linux/include")
-    elseif(CMAKE_SYSTEM_NAME MATCHES "Darwin")
-        set(DECKLINK_PLATFORM_INCLUDE "${DECKLINK_SDK_ROOT}/Examples/Mac")
-        set(DECKLINK_SDK_INCLUDE_DIR "${DECKLINK_SDK_ROOT}/Mac/include")
-    endif()
 
     target_sources(libcvgl PRIVATE
             "src/camera/DeckLinkCamera.cpp"
@@ -269,20 +276,22 @@ add_executable(midi_probe
 )
 target_link_libraries(midi_probe PRIVATE rtmidi)
 
-# --- Build Camera Discovery Tool ---
-add_executable(camera_probe
-        "servers/tools/camera_probe.mm"
-)
-target_include_directories(camera_probe PUBLIC 
-    ${OpenCV_INCLUDE_DIRS}
-)
-target_link_libraries(camera_probe PRIVATE 
-    ${OpenCV_LIBS}
-    "-framework Foundation"
-    "-framework AVFoundation"
-    "-framework CoreMedia"
-    "-framework CoreVideo"
-)
+# --- Build Camera Discovery Tool (macOS only: it asks AVFoundation for the device names) ---
+if(APPLE)
+    add_executable(camera_probe
+            "servers/tools/camera_probe.mm"
+    )
+    target_include_directories(camera_probe PUBLIC
+        ${OpenCV_INCLUDE_DIRS}
+    )
+    target_link_libraries(camera_probe PRIVATE
+        ${OpenCV_LIBS}
+        "-framework Foundation"
+        "-framework AVFoundation"
+        "-framework CoreMedia"
+        "-framework CoreVideo"
+    )
+endif()
 
 # The test suite needs to link against our core library to access its components.
 target_link_libraries(cvgl_tests PRIVATE libcvgl)

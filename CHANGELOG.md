@@ -6,6 +6,18 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-14 — a fresh clone configures without the DeckLink SDK
+
+`cmake -B build` used to fail on any machine without the Blackmagic DeckLink SDK beside the repo,
+because `WITH_BLACKMAGIC` is on by default and its sources were added unchecked. The SDK cannot be
+in the repo, so now, when it is not found, CMake warns and builds without DeckLink (a `decklink`
+camera in a config is skipped with a warning at startup, as before with the option off). Where the
+SDK lives is the cache variable `DECKLINK_SDK_ROOT`, default `../Blackmagic DeckLink SDK 12.4`;
+`-DWITH_BLACKMAGIC=OFF` still turns it off outright and silences the warning.
+
+`camera_probe` is built on macOS only: it asks AVFoundation for device names, so elsewhere it could
+not compile, and on Linux it stopped the whole build. `midi_probe` is unchanged.
+
 ## 2026-12-14 — Ctrl-C no longer hangs in an OSC listener
 
 The `UDPServer` listener thread (OSC in, and SuperCollider's replies) treated a failed `select()` as
@@ -6124,6 +6136,18 @@ put (checked against the code 2026-12-09).
    leaving a synth running that nothing frees. The window is the few microseconds between the
    lock's release and the send. A possible fix: take a send-order lock before releasing
    `m_luaLock` and hold it through the send, so sends keep tick order while the next tick runs Lua.
+
+### Open after the 2026-12-14 build portability work
+
+25. **Recording works on macOS only.** `Recorder` pipes frames to an `ffmpeg` it spawns, with
+   VideoToolbox encoders, and refuses outside macOS. A cross-platform recorder could write through
+   OpenCV's `cv::VideoWriter`, or keep the `ffmpeg` pipe with an encoder chosen per platform.
+26. **No camera probe outside macOS.** `camera_probe` reads device names from AVFoundation. A
+   Linux one would list the V4L2 devices (`/dev/video*`) with their names and formats.
+27. **Linux is not built or tested.** The code has Linux paths (GL context, frame pacing without a
+   display link, DeckLink's Linux SDK), but no recent Linux build. Expect missing standard
+   `#include`s that Apple's library supplies transitively. The Linux GL branch asks for 4.6 where
+   every shader is `#version 330 core`; 3.3, as on macOS, would run on more machines.
 
 ### Resolved
 

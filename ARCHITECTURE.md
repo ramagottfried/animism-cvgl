@@ -509,6 +509,7 @@ Run this tool to list all connected MIDI input devices and their port names.
 
 ### b. `camera_probe`
 Run this tool to list all available video capture devices compatible with OpenCV/AVFoundation.
+macOS only: the names come from AVFoundation, so the target is not built elsewhere.
 * **Usage:** `./camera_probe`
 * **Output:**
     ```

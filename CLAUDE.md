@@ -74,11 +74,13 @@ Key CMake targets:
 - `lua_core` — the actual product: the Lua-driven server (`servers/lua_core/`). This is what gets built/run day to day.
 - `cvgl_tests` — the test binary (`servers/tests/test_main.cpp`), statically linked against `libcvgl`.
 - `lua_cli` — windowless `lua_core` for SC work: same cues/MIDI/OSC/timer, stdin REPL (`<int>`/`c <name>`/`n`/`p`/`r`/`l`, `.<key>` for a cue's key bindings, `/address args` as a received OSC message, `h`, else Lua; Ctrl-C quits, `q` is Lua). `lua_core` runs the same console (`cue_app::CueConsole`) when started from a terminal. Usage `docs/lua-cli.md`, design `docs/lua-cli-plan.md`.
-- `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below).
+- `midi_probe`, `camera_probe` — hardware discovery CLI tools (see below); `camera_probe` is macOS only.
 
 Recording (`/anim/record`, Cmd+R) needs the `ffmpeg` binary on `PATH` at runtime (macOS, VideoToolbox encoders); Homebrew's OpenCV already depends on the `ffmpeg` formula, which installs it. The build does not.
 
-Build options: `-DWITH_BLACKMAGIC=ON/OFF` (DeckLink SDK support, on by default, forced off on macOS... actually forced off only for CUDA; Blackmagic SDK path is expected at `../Blackmagic DeckLink SDK 12.4` relative to the repo), `-DWITH_CUDA=ON/OFF` (off on macOS).
+Build options: `-DWITH_BLACKMAGIC=ON/OFF` (DeckLink support, on by default; the SDK is not in the repo
+and is looked for at `DECKLINK_SDK_ROOT`, default `../Blackmagic DeckLink SDK 12.4`; not found, CMake
+warns and builds without it), `-DWITH_CUDA=ON/OFF` (off on macOS).
 
 Shaders are not built: every one is read at boot from the folders `paths.shaders` lists (default
 `["shader-lib/"]`, resolved like other config paths), so a new or edited shader file needs no CMake
