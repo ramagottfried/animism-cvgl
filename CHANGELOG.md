@@ -6,6 +6,24 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-14 — ONNX models run through `ModelRunner`
+
+Step 1 of `docs/ml-models-plan.md`. `ProcessorTextureSynthesis`'s network handling moved into
+`ModelRunner` (`src/cv/models/`), the class every model in that plan will run through: the network
+and its lock, the `<prefix>/path` setting with its deferred reload (setting the loaded path again
+does not reload), the default path resolved against `$ANIMISM_ROOT`, and the layer names. The
+processor keeps its input preparation, its output decoding and its layer selection. Nothing changes
+for a cue or a config: the `/cv/texturesynthesis/*` addresses, defaults and ranges are the same.
+Two log lines name the model instead of saying `[ONNX]`: `[TextureSynthesis] Network is empty - no
+model loaded` and `[TextureSynthesis] Forward failed for output '...'`.
+
+Fixed on the way: under OpenCV 5.1 TextureSynthesis showed nothing for any layer, the default
+included, and printed `Forward failed ... tensor '/0/0.0/Conv' is not found in the graph` every
+frame. OpenCV 5's `forward(name)` takes a layer's output TENSOR name, and the list came from
+`getLayerNames()`, which gives node names. The list is now every layer's output tensors, so
+`/cv/texturesynthesis/layer` reads and takes names like `/0/0.0/Conv_output_0`, the boot print
+is headed `Outputs (n)`, and the network's final output is the last entry, `output`.
+
 ## 2026-12-14 — a fresh clone configures without the DeckLink SDK
 
 `cmake -B build` used to fail on any machine without the Blackmagic DeckLink SDK beside the repo,

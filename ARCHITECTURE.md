@@ -267,8 +267,11 @@ changing only the others does not, since the contours are the same ones.
 and `analyzeFrame`, and stamps the counts on the result (`AnalysisData::n_processor_changes`);
 the GL thread treats geometry whose change count is not the current one (`CVPipeline::processorChanged`) as outdated, clearing it at the next draw and
 dropping it until the new processor's first result, and `CueRunner` skips such a frame's tick
-(§2). That is the only thing that hides geometry: a cue change that keeps the processor does not. The TextureSynthesis model path is relative, resolved
-against `$ANIMISM_ROOT`.
+(§2). That is the only thing that hides geometry: a cue change that keeps the processor does not. TextureSynthesis runs its network through a
+`ModelRunner` (`src/cv/models/`), which owns the network and its lock, the `<prefix>/path` setting
+and its reload (on the camera thread, at the next frame), and the output names `forward` takes; the processor owns
+what goes in and what is made of the output. The default model path is relative, resolved against
+`$ANIMISM_ROOT`.
 
 ---
 

@@ -1,7 +1,9 @@
 # ML models in the CV pipeline (plan)
 
-Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat); nothing built yet. The items
-under Open were not discussed.
+Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 2026-12-14
+(`src/cv/models/ModelRunner`); steps 2-4 and the load check not started. Each model gets a
+manual test cue in `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open
+were not discussed.
 
 ## Scope (chat, 2026-12-14)
 
