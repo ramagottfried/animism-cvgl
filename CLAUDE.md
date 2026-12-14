@@ -45,14 +45,11 @@ over threading a path around the old one.
 
 ## Git
 
-The active branch is `master`, not `main` — despite `main` being the GitHub default branch and
-what tools generally assume. `origin/main` is drastically out of date relative to local `master`
-(stale by years' worth of work as of 2026-08); the two have not yet been reconciled, so **do not
-push or merge `master` into `main` without asking** — this needs a deliberate decision on how to
-reconcile them, not an automatic push. A worktree created with the default `fresh` `baseRef`
-branches from `origin/<default-branch>` (i.e. `origin/main`), which silently lands you on that
-stale tree for this repo — after `EnterWorktree`, check `git log --oneline -3` looks like current
-`master`, and if not, `git reset --hard master` before doing anything else.
+The one branch is `main` (it was `master` until 2026-12-14, when it replaced a years-stale
+`origin/main`). The GitHub repo is **public**: push only when asked. A worktree created with the
+default `fresh` `baseRef` branches from `origin/main`, which lags local `main` by whatever is
+unpushed — after `EnterWorktree`, check `git log --oneline -3` matches local `main`, and if not,
+`git reset --hard main` before doing anything else.
 
 ## Build
 
