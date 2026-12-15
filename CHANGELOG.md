@@ -6,6 +6,21 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-15 — described image models (`models/<name>.json`)
+
+Step 2 of `docs/ml-models-plan.md`. A JSON file in a folder `paths.models` lists (default
+`["models/"]`, like `paths.shaders`) describes a segmentation network: its file, colour order, mean
+and std (0-1 units), `decoder: { kind: "image", channel }`, and `source` and `sha256` for the fetch
+script. Every description is loaded at boot (a wrong one prints a red `not loaded` line) and offered
+by its file stem in `/cv/process` (`"basic selfie"`), as a `ProcessorImageModel`. Its mask (the
+decoder channel, resized to the frame, 0-255) is a stat layer named `<name>`
+(`analysis:layer_stat_mean("selfie", i)`); first in `/cv/process`, its contour image is the mask
+above `/cv/<name>/threshold` (default 128), published as `cv_mask`, with the soft mask as
+`cv_display`. Shipped: `selfie` and `pphumanseg`; test cues in `proj/ml-dev/`. Network files are
+gitignored: a fresh clone runs `python3 scripts/fetch_models.py` once (a description with no network
+file prints one yellow line and is skipped). `lua_core` makes its `CVPipeline` in `init()`, after the
+config loads.
+
 ## 2026-12-14 — a model path may name a `.tflite` file
 
 `ModelRunner` picks the importer by extension: `.tflite` loads with OpenCV's

@@ -23,10 +23,13 @@
 class ModelRunner
 {
 public:
-  /// Called under the network lock right after a model loads, with its output names.
-  /// An output name is a layer's output tensor ("/0/0.0/Conv_output_0"), which is what
-  /// net.forward(name) takes; getLayerNames()' node names ("/0/0.0/Conv") it refuses.
-  using Loaded = std::function<void(const std::vector<std::string> &outputNames)>;
+  /// Called under the network lock right after a model loads, with the network and its output
+  /// names. An output name is a layer's output tensor ("/0/0.0/Conv_output_0"), which is what
+  /// net.forward(name) takes; getLayerNames()' node names ("/0/0.0/Conv") it refuses. It runs
+  /// inside load's try, after the network counts as loaded: a callback that throws leaves the
+  /// network loaded, so a callback catches its own exceptions.
+  using Loaded =
+      std::function<void(cv::dnn::Net &net, const std::vector<std::string> &outputNames)>;
 
   /**
    * @param prefix   address prefix of the path setting, e.g. "/cv/texturesynthesis"

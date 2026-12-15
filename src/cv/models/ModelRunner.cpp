@@ -52,7 +52,7 @@ void ModelRunner::load(const std::string &path)
     std::cout << "\033[1;32m[" << m_tag << "] Loaded model: " << path << "\033[0m" << std::endl;
 
     if (m_on_loaded)
-      m_on_loaded(m_output_names);
+      m_on_loaded(m_net, m_output_names);
   }
   catch (const cv::Exception &e)
   {

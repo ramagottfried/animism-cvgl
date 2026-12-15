@@ -8,7 +8,7 @@ using namespace std;
 
 ProcessorTextureSynthesis::ProcessorTextureSynthesis()
     : m_runner("/cv/texturesynthesis", "TextureSynthesis", "models/mobilenet_v3_features.onnx",
-               [this](const std::vector<std::string> &outputs)
+               [this](cv::dnn::Net &, const std::vector<std::string> &outputs)
                {
                  std::cout << "Outputs (" << outputs.size() << "): ";
                  for (size_t i = 0; i < outputs.size(); ++i)

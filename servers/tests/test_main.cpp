@@ -39,6 +39,8 @@ using json = nlohmann::json;
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/AnalysisData.hpp"
 #include "cv/CVPipeline.hpp"
+#include "cv/models/ModelDescription.hpp"
+#include "cv/processors/ProcessorImageModel.hpp"
 #include "gl/window/GLWindow.hpp"
 #include "utils/HelperFunctions.hpp"
 #include "gl/window/Recorder.hpp"
@@ -10451,6 +10453,272 @@ static bool test_newest_gate()
   return ok;
 }
 
+// Described image models (docs/ml-models-plan.md R7, R8): description parsing, the blob
+// preparation, the folder scan, the load checks and, when the networks are fetched, the real pair
+// through CVPipeline.
+static bool test_model_descriptions()
+{
+  std::cout << "\n--- Testing described image models ---" << std::endl;
+  namespace fs = std::filesystem;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  const fs::path tmp = fs::temp_directory_path() / ("cvgl_model_desc_" + std::to_string(getpid()));
+  fs::remove_all(tmp);
+  fs::create_directories(tmp);
+
+  auto readJson = [](const fs::path &p)
+  {
+    std::ifstream in(p);
+    return nlohmann::json::parse(in);
+  };
+  auto writeJson = [](const fs::path &p, const nlohmann::json &j) { std::ofstream(p) << j.dump(2); };
+  const nlohmann::json good = {{"model", "net.onnx"},
+                               {"color", "rgb"},
+                               {"mean", 0.5},
+                               {"std", {0.5, 0.25, 1.0}},
+                               {"decoder", {{"kind", "image"}, {"channel", 1}}},
+                               {"source", "file:///x"},
+                               {"sha256", "00"}};
+
+  // a. the shipped descriptions
+  for (const char *name : {"selfie", "pphumanseg"})
+  {
+    const fs::path f = fs::path("..") / "models" / (std::string(name) + ".json");
+    std::string err;
+    std::optional<ModelDescription> d;
+    try
+    {
+      d = parseModelDescription(readJson(f), f, err);
+    }
+    catch (const std::exception &e)
+    {
+      err = e.what();
+    }
+    report((std::string("a ") + name + " parses").c_str(), d && d->name == name,
+           d ? d->model : err);
+  }
+
+  // b. each refusal names its key
+  {
+    auto refused = [&](const char *what, const nlohmann::json &j, const std::string &key)
+    {
+      std::string err;
+      auto d = parseModelDescription(j, "x/net.json", err);
+      report(what, !d && err.find(key) != std::string::npos, err.empty() ? "accepted" : err);
+    };
+    for (const char *k : {"model", "color", "mean", "std", "decoder", "source", "sha256"})
+    {
+      nlohmann::json j = good;
+      j.erase(k);
+      refused((std::string("b missing ") + k).c_str(), j, k);
+    }
+    nlohmann::json j = good;
+    j["extra"] = 1;
+    refused("b unknown key", j, "extra");
+    j = good;
+    j["color"] = "rgba";
+    refused("b color rgba", j, "color");
+    j = good;
+    j["mean"] = {0.1, 0.2};
+    refused("b mean of 2", j, "mean");
+    j = good;
+    j["std"] = 0;
+    refused("b std 0", j, "std");
+    j = good;
+    j["decoder"]["kind"] = "points";
+    refused("b decoder.kind points", j, "decoder.kind");
+    j = good;
+    j["decoder"]["what"] = 1;
+    refused("b unknown decoder key", j, "decoder.what");
+    j = good;
+    j["decoder"]["channel"] = -1;
+    refused("b channel -1", j, "channel");
+    j = good;
+    j["decoder"]["channel"] = 1.5;
+    refused("b channel 1.5", j, "channel");
+    j = good;
+    j["model"] = "a/b.onnx";
+    refused("b model with a slash", j, "model");
+    j = good;
+    j["model"] = "x.pt";
+    refused("b model x.pt", j, "model");
+    std::string err;
+    auto d = parseModelDescription(good, "x/net.json", err);
+    report("b good one parses", d && d->name == "net" && d->rgb && d->channel == 1 &&
+                                    d->mean[2] == 0.5 && d->std[1] == 0.25,
+           err);
+  }
+
+  // c. imageBlobParams against blobFromImageWithParams on one known pixel
+  {
+    cv::Mat px(1, 1, CV_8UC3, cv::Scalar(10, 20, 30)); // BGR
+    for (bool rgb : {true, false})
+    {
+      ModelDescription d;
+      d.rgb = rgb;
+      d.mean = cv::Vec3d(0.1, 0.2, 0.3);
+      d.std = cv::Vec3d(0.5, 0.25, 1.0);
+      cv::Mat blob = cv::dnn::blobFromImageWithParams(px, imageBlobParams(d, cv::Size(1, 1)));
+      const double in[3] = {rgb ? 30.0 : 10.0, 20.0, rgb ? 10.0 : 30.0};
+      double worst = 0;
+      for (int c = 0; c < 3; ++c)
+        worst = std::max(worst, std::abs(blob.ptr<float>()[c] -
+                                         (in[c] / 255.0 - d.mean[c]) / d.std[c]));
+      report(rgb ? "c rgb blob" : "c bgr blob", blob.total() == 3 && worst < 1e-5,
+             "worst difference " + std::to_string(worst));
+    }
+  }
+
+  // d. the folder scan
+  {
+    const fs::path a = tmp / "a", b = tmp / "b";
+    fs::create_directories(a);
+    fs::create_directories(b);
+    for (const char *n : {"_x.json", "Selfie.json", "basic.json", "none.json"})
+      writeJson(a / n, good);
+    writeJson(a / "dup.json", good);
+    nlohmann::json other = good;
+    other["decoder"]["channel"] = 0;
+    writeJson(b / "dup.json", other);
+    // A refused description still claims its name: the later folder's is not used.
+    nlohmann::json broken = good;
+    broken["color"] = "rgba";
+    writeJson(a / "shadow.json", broken);
+    writeJson(b / "shadow.json", good);
+    auto found = findModelDescriptions({a.string(), b.string(), (tmp / "missing").string()},
+                                       {"basic", "canny"});
+    report("d only dup survives, from the first folder; a refused shadow is not replaced",
+           found.size() == 1 && found[0].name == "dup" && found[0].channel == 1,
+           std::to_string(found.size()) + " found");
+  }
+
+  // e. a description whose network file is missing is not offered
+  {
+    const fs::path e = tmp / "e";
+    fs::create_directories(e);
+    writeJson(e / "ghost.json", good);
+    CVPipeline eng({e.string()});
+    const auto &keys = eng.getProcessorKeys();
+    report("e missing network file: not offered",
+           std::find(keys.begin(), keys.end(), "ghost") == keys.end(),
+           std::to_string(keys.size()) + " keys");
+  }
+
+  // f. free H/W is refused at load
+  {
+    const fs::path f = tmp / "f";
+    fs::create_directories(f);
+    std::error_code ec;
+    fs::create_symlink(fs::absolute("../models/mobilenet_v3_features.onnx"), f / "net.onnx", ec);
+    nlohmann::json j = good;
+    j["model"] = "net.onnx";
+    writeJson(f / "free.json", j);
+    std::string err;
+    auto d = parseModelDescription(readJson(f / "free.json"), f / "free.json", err);
+    if (!d || ec)
+      report("f free H/W", false, d ? ec.message() : err);
+    else
+    {
+      ProcessorImageModel proc(*d);
+      report("f free H/W: no fixed size", proc.problem().find("no fixed size") != std::string::npos,
+             "problem: " + proc.problem());
+    }
+  }
+
+  // g. the real networks, when fetched
+  {
+    if (!fs::exists("../models/selfie_segmenter.tflite") ||
+        !fs::exists("../models/human_segmentation_pphumanseg_2023mar.onnx"))
+      report("g real networks", true, "SKIP (not fetched)");
+    else
+    {
+      std::mutex mu;
+      std::condition_variable cvar;
+      std::vector<AnalysisData> results;
+      CVPipeline eng({"../models"});
+      eng.setMappingCallback(
+          [&](AnalysisData d)
+          {
+            std::lock_guard<std::mutex> lk(mu);
+            results.push_back(std::move(d));
+            cvar.notify_all();
+          });
+      auto choose = [&](const std::string &key)
+      {
+        for (auto &p : eng.getStrategyParams())
+          if (p.address == "/cv/process")
+          {
+            OSCAtomVector av;
+            av.appendValue(key);
+            p.set(av);
+            return;
+          }
+        assert(false);
+      };
+      const auto &keys = eng.getProcessorKeys();
+      auto offered = [&](const char *k)
+      { return std::find(keys.begin(), keys.end(), k) != keys.end(); };
+      report("g selfie and pphumanseg offered", offered("selfie") && offered("pphumanseg"),
+             std::to_string(keys.size()) + " keys");
+
+      cv::Mat bgr(48, 64, CV_8UC3);
+      for (int y = 0; y < 48; ++y)
+        for (int x = 0; x < 64; ++x)
+          bgr.at<cv::Vec3b>(y, x) = cv::Vec3b(x * 4, y * 5, (x + y) * 2);
+      for (const char *model : {"selfie", "pphumanseg"})
+      {
+        choose(std::string("basic ") + model);
+        size_t before;
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          before = results.size();
+        }
+        const bool taken = eng.processFrame(bgr.getUMat(cv::ACCESS_READ).clone(), 0,
+                                            std::chrono::system_clock::now(), true);
+        bool have = false;
+        {
+          std::unique_lock<std::mutex> lk(mu);
+          have = taken && cvar.wait_for(lk, std::chrono::seconds(10),
+                                        [&] { return results.size() > before; });
+        }
+        const auto &names = have ? results.back().layer_names : std::vector<std::string>{};
+        report((std::string("g basic ") + model + ": layer").c_str(),
+               have && std::find(names.begin(), names.end(), model) != names.end(),
+               have ? std::to_string(names.size()) + " layers" : "no result");
+
+        choose(model);
+        eng.setTexturesInUse({"mask"});
+        eng.processFrame(bgr.getUMat(cv::ACCESS_READ).clone(), 0, std::chrono::system_clock::now(),
+                         false);
+        eng.swapFrameBuffers();
+        const CvTexSet &s = eng.displayTextures();
+        bool binary = false;
+        std::string detail = "no mask";
+        if (s.textures.count("mask"))
+        {
+          cv::Mat m = s.textures.at("mask").getMat(cv::ACCESS_READ);
+          binary = m.size() == cv::Size(64, 48) && m.type() == CV_8UC1 &&
+                   cv::countNonZero(m == 0) + cv::countNonZero(m == 255) == (int)m.total();
+          detail = std::to_string(m.cols) + "x" + std::to_string(m.rows) + " type " +
+                   std::to_string(m.type());
+        }
+        report((std::string("g ") + model + ": mask is 64x48 CV_8UC1, 0 and 255").c_str(), binary,
+               detail);
+      }
+      eng.stop();
+      eng.shutdownWorkers();
+    }
+  }
+
+  fs::remove_all(tmp);
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -10523,6 +10791,7 @@ int main()
   all_tests_passed &= test_cv_stats_layers(); // Canny's and SEEDS's layers through the pipeline
   all_tests_passed &= test_cv_process_list(); // /cv/process: several processors, one result
   all_tests_passed &= test_cv_shutdown(); // shutdownWorkers with frames queued: all measured
+  all_tests_passed &= test_model_descriptions(); // described image models: parse, blob, scan, load
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

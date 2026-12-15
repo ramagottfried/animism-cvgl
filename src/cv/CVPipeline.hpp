@@ -22,7 +22,10 @@ class CVPipeline : public IControllable
 {
 
 public:
-  CVPipeline();
+  // model_folders: the folders of paths.models, in priority order. Every model description found
+  // there is loaded now and offered by name in /cv/process. None (the tests' `CVPipeline eng;`)
+  // = no described models.
+  explicit CVPipeline(const std::vector<std::string> &model_folders = {});
 
   // Preprocess: runs `running` on the frame, one after another in list order, and returns the
   // `in_use` textures the first one published (names without "cv_"); the others publish nothing.

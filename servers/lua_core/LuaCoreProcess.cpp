@@ -59,6 +59,7 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
     return false;
   }
 
+  m_cv = std::make_unique<CVPipeline>(appConfig.model_paths);
   m_shader_paths = appConfig.shader_paths;
 
   // The order of these steps matters; each one says what it needs from the ones before it.
@@ -72,7 +73,7 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
       cue_app::KeyboardMap::Load);
   // Before the first cue: its ticks already read analysis through this.
   m_show_runner->setProcessorChangedFn(
-      [this](const AnalysisData &data) { return m_cv.processorChanged(data); });
+      [this](const AnalysisData &data) { return m_cv->processorChanged(data); });
   // A cue's first tick resets the scene and the CV settings to their start values, then the
   // cue's own settings (already in its output) apply over that; entering also empties trails.
   m_show_runner->setCueStartFn(
@@ -86,8 +87,8 @@ bool LuaCoreProcess::init(const std::string &projectRoot, const std::string &con
   cue_app::connectAppStatus(*m_status, *m_show_runner, appConfig);
 
   // Before the cameras start: analysis threads call these.
-  m_cv.setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });
-  m_cv.setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
+  m_cv->setGeometryCallback([this](AnalysisData &data) { geometryToGL(data); });
+  m_cv->setMappingCallback([this](AnalysisData data) { processMapping(std::move(data)); });
   if (!startCamerasAndWindow(appConfig))
     return false;
 
@@ -195,7 +196,7 @@ void LuaCoreProcess::initGui(const AppConfig &appConfig)
 {
   m_gui.init(context.getWindow(), [this](GLFWwindow *window) { installKeyCallbacks(window); });
   m_gui.setConfig(appConfig);
-  m_gui.setCV(&m_cv);
+  m_gui.setCV(m_cv.get());
 
   // Runtime status only; the GUI takes the camera names from the config.
   std::vector<GUI::CameraRuntimeParams> camStatuses;
@@ -343,7 +344,7 @@ std::vector<Parameter> LuaCoreProcess::mainParameters()
   }
 
   // The CV processor choice and its preprocessing switches.
-  std::vector<Parameter> strat = m_cv.getStrategyParams();
+  std::vector<Parameter> strat = m_cv->getStrategyParams();
   params.insert(params.end(), strat.begin(), strat.end());
 
   return params;
@@ -376,25 +377,25 @@ void LuaCoreProcess::initMainParamHandlers()
   // Every parameter in the app, collected once. Dispatch, the GUI and the printout below
   // all read m_params.
   m_params.add("Main", this->mainParameters());
-  m_params.add("CV Analysis", m_cv.getParameters());
+  m_params.add("CV Analysis", m_cv->getParameters());
   m_params.add("CV Analysis", {param::Float("/cv/resize", "Set the CV analysis resize factor.",
-                                            m_cv.resizeFactor(), 0.1f, 1.0f)});
+                                            m_cv->resizeFactor(), 0.1f, 1.0f)});
 
   // Every processor's parameters are registered for OSC dispatch, but the GUI shows only the
   // running processors'.
-  for (const auto &proc : m_cv.getProcessors())
+  for (const auto &proc : m_cv->getProcessors())
   {
     if (!proc)
       continue;
     ICVProcessor *p = proc.get();
     m_params.add("CV Analysis", p->getParameters(),
-                 [this, p] { return m_cv.isRunning(p); });
+                 [this, p] { return m_cv->isRunning(p); });
   }
 
   if (m_scene)
   {
     // The tex choices are read by getParameters(), so the names and the camera count go first.
-    m_scene->setCvTexNames(m_cv.texNames());
+    m_scene->setCvTexNames(m_cv->texNames());
     m_scene->setCameraCount(int(m_camera_providers.size()));
     m_scene->loadOperations();
     m_params.add("Scene / Shaders", m_scene->getParameters());
@@ -495,7 +496,8 @@ void LuaCoreProcess::stop()
     m_recorder->finish();
 
   // Processors check this before queueing work.
-  m_cv.stop();
+  if (m_cv)
+    m_cv->stop();
 
   for (auto &cam : m_camera_providers)
   {
@@ -524,7 +526,8 @@ LuaCoreProcess::~LuaCoreProcess()
   }
 
   // In-flight analysis tasks finish here, and may call processMapping, which needs m_show_runner.
-  m_cv.shutdownWorkers();
+  if (m_cv)
+    m_cv->shutdownWorkers();
 
   // Joins the cue's timer, MIDI and file-watch threads while everything a parameter handler
   // reaches still exists: a tick's output goes through m_params.apply, and m_scene and m_recorder,
@@ -593,7 +596,7 @@ void LuaCoreProcess::processFrame(cv::UMat &frame, int camera_id)
     auto frame_timestamp = std::chrono::system_clock::now();
 
     // False when the pipeline is busy and drops the frame (the gate is in CVPipeline).
-    if (m_cv.processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
+    if (m_cv->processFrame(frame, camera_id, frame_timestamp, m_contour_analysis))
     {
       m_new_frame = true;
     }
@@ -656,7 +659,7 @@ void LuaCoreProcess::draw()
     // No camera means no analysis thread to call processMapping, so the cue's "frame" tick is
     // driven from here with empty analysis data, stamped current as passthrough results are.
     AnalysisData emptyData;
-    emptyData.n_processor_changes = m_cv.processorChangeCount();
+    emptyData.n_processor_changes = m_cv->processorChangeCount();
     processMapping(emptyData);
   }
 
@@ -691,19 +694,19 @@ void LuaCoreProcess::draw()
     // Flow is fed from the camera frame itself, so /video/enable does not affect it.
     if (is_new.camera_frame)
     {
-      const std::chrono::duration<double> seconds = m_cv.analysisFrameTime().time_since_epoch();
-      m_scene->newCameraFrame(m_cv.analysisFrame(), seconds.count());
+      const std::chrono::duration<double> seconds = m_cv->analysisFrameTime().time_since_epoch();
+      m_scene->newCameraFrame(m_cv->analysisFrame(), seconds.count());
     }
 
     // The CV textures: a new set (made with the analysis frame) is uploaded once; what the enabled
     // layers and fills name is what the camera thread makes next. Not gated by /video/enable.
-    const CvTexSet &textures = m_cv.displayTextures();
+    const CvTexSet &textures = m_cv->displayTextures();
     if (textures.time != m_last_tex_time)
     {
       m_scene->setCvTextures(textures.textures);
       m_last_tex_time = textures.time;
     }
-    m_cv.setTexturesInUse(m_scene->cvTexturesInUse());
+    m_cv->setTexturesInUse(m_scene->cvTexturesInUse());
 
     uploadCameraTextures();
 
@@ -755,15 +758,15 @@ void LuaCoreProcess::draw()
 LuaCoreProcess::IsNew LuaCoreProcess::frameToGL()
 {
   IsNew is_new;
-  is_new.camera_frame = m_cv.swapFrameBuffers(); // takes m_frame_lock itself
+  is_new.camera_frame = m_cv->swapFrameBuffers(); // takes m_frame_lock itself
   is_new.results = m_analysis_results.update();
   is_new.inspector_bundle = m_inspector_bundle.update();
   if (is_new.camera_frame)
   {
     m_analysis_frame_pending = true;
-    const cv::UMat &frame = m_cv.analysisFrame();
+    const cv::UMat &frame = m_cv->analysisFrame();
     if (m_scene)
-      m_scene->setAnalysisCamera(m_cv.analysisFrameCamera(), glm::ivec2(frame.cols, frame.rows));
+      m_scene->setAnalysisCamera(m_cv->analysisFrameCamera(), glm::ivec2(frame.cols, frame.rows));
   }
   return is_new;
 }
@@ -773,7 +776,7 @@ LuaCoreProcess::IsNew LuaCoreProcess::frameToGL()
 // unless there are new results or the shown contours became outdated.
 void LuaCoreProcess::updateContours(bool new_results)
 {
-  const bool outdated = m_cv.processorChanged(m_analysis_results.front().data);
+  const bool outdated = m_cv->processorChanged(m_analysis_results.front().data);
   if (!new_results && outdated == m_contours_outdated)
     return;
   m_contours_outdated = outdated;
@@ -783,7 +786,7 @@ void LuaCoreProcess::updateContours(bool new_results)
     m_scene->uploadAllDynamic();
   }
   else
-    m_scene->updateFromAnalysis(m_analysis_results.front(), m_cv.resizeFactor());
+    m_scene->updateFromAnalysis(m_analysis_results.front(), m_cv->resizeFactor());
 }
 
 // Uploads the analysis frame once per new frame, and each in-use camera's newest frame once.
@@ -794,7 +797,7 @@ void LuaCoreProcess::uploadCameraTextures()
 {
   if (m_draw_frame && m_analysis_frame_pending)
   {
-    const cv::UMat &analysis_frame = m_cv.analysisFrame();
+    const cv::UMat &analysis_frame = m_cv->analysisFrame();
     if (!analysis_frame.empty())
     {
       m_scene->setAnalysisFrame(analysis_frame.getMat(cv::ACCESS_READ));
@@ -1057,7 +1060,7 @@ void LuaCoreProcess::onMouseButton(GLFWwindow *window, int button, int action, i
 // Writes the analysis frame (the front buffer, GL thread only), whatever camera_id says.
 void LuaCoreProcess::captureFrame(int camera_id, const std::string &filename)
 {
-  const cv::UMat &analysis_frame = m_cv.analysisFrame();
+  const cv::UMat &analysis_frame = m_cv->analysisFrame();
   if (!analysis_frame.empty())
   {
     cv::imwrite(filename, analysis_frame.getMat(cv::ACCESS_READ));

@@ -362,6 +362,22 @@ bool ConfigLoader::load(const std::string& configPath, const std::string& projec
     } else {
         outConfig.shader_paths = { rebasePath("shader-lib/", projectRoot) };
     }
+    if (config.contains("paths") && config["paths"].contains("models")) {
+        const auto& models = config["paths"]["models"];
+        if (!models.is_array()) {
+            std::cerr << "FATAL: paths.models must be an array of strings" << std::endl;
+            return false;
+        }
+        for (const auto& el : models) {
+            if (!el.is_string()) {
+                std::cerr << "FATAL: paths.models must be an array of strings" << std::endl;
+                return false;
+            }
+            outConfig.model_paths.push_back(rebasePath(el.get<std::string>(), projectRoot));
+        }
+    } else {
+        outConfig.model_paths = { rebasePath("models/", projectRoot) };
+    }
 
     // UI (MIDI/Keyboard)
     if (config.contains("ui")) {

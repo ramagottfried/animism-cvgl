@@ -504,6 +504,7 @@ function AnalysisData:layer_name(idx) end
 --- of its pixels that move, 0 to 1), edge_strength, intensity.
 --- The others: three color channels (/cv/color_mode: b g r, h l s or l a b), edge_strength,
 --- intensity; Canny then adds edge. TextureSynthesis: synthesis_thresh.
+--- A described image model (`models/<name>.json`): `<name>`, its mask, 0-255.
 ---@param layer string|integer Layer name, or index (1-based)
 ---@param contour_idx integer Contour index (1-based)
 ---@return number

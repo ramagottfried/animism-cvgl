@@ -2,6 +2,7 @@
 #include "gl/FillMesh.hpp"
 #include "gl/scene/SceneHelpers.hpp"
 #include "params/ParameterHelpers.hpp"
+#include "utils/NameRule.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
@@ -14,13 +15,6 @@ using scene_helpers::readTextFile;
 
 namespace
 {
-bool nameFits(const std::string &stem)
-{
-  return !stem.empty() && stem[0] != '_' &&
-         std::all_of(stem.begin(), stem.end(), [](char c)
-                     { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; });
-}
-
 // Not an operation's name: a /chain word, and the source and screen names.
 bool reservedName(const std::string &stem)
 {

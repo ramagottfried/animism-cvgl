@@ -71,6 +71,7 @@ struct AppConfig {
 
     // Paths
     std::vector<std::string> shader_paths;
+    std::vector<std::string> model_paths;
 
     // Camera Settings (Raw JSON objects to be processed by factory)
     nlohmann::json camera_configs;

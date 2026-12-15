@@ -86,6 +86,9 @@ in a listed folder, with an ISF-shaped header, is a user operation in `/gl/chain
 recompiles on save while the app runs (a changed operation header needs a restart). Format and
 rules: `docs/compositing-framework-plan.md`, G4 spec.
 
+`paths.models` lists the folders of model descriptions (default `["models/"]`, resolved like `paths.shaders`);
+the network files they name are fetched once with `python3 scripts/fetch_models.py`.
+
 New `.cpp` files under `src/` are picked up by `GLOB_RECURSE` but CMake must be re-run
 (`cmake -B build`) to detect them. That covers CV processors too (`src/cv/processors/*.cpp`);
 there is no separate list to add them to.
@@ -551,6 +554,9 @@ CV processors (`src/cv/processors/`, `ICVProcessor` base) are the pluggable anal
 exported via `scripts/export_mobilenet.py`) for texture/channel-based segmentation, through a
 `ModelRunner` (`src/cv/models/`): the network, its lock and `<prefix>/path` reload, which every
 model in `docs/ml-models-plan.md` will share.
+A `models/<name>.json` description makes a `ProcessorImageModel` (a segmentation mask as a stat layer
+named `<name>`, selected in `/cv/process` by that name); network files are fetched by
+`scripts/fetch_models.py`, not committed.
 A processor only makes images: the one contours are found in, and the layers their pixel stats are
 measured over. `/cv/process` lists the ones to run (`"basic denseflow"`): the first finds the
 contours, every one's layers are measured over them. `ContourSet` (`src/cv/ContourSet.hpp`) finds, measures and tracks the contours.

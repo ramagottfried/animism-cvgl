@@ -22,12 +22,15 @@
 #include "cv/processors/ProcessorGraphSeg.hpp"
 #include "cv/processors/ProcessorSEEDS.hpp"
 #include "cv/processors/ProcessorTextureEnergy.hpp"
+#include "cv/processors/ProcessorImageModel.hpp"
+#include "cv/models/ModelDescription.hpp"
+#include <filesystem>
 
 using namespace cv;
 using namespace std;
 using namespace Eigen;
 
-CVPipeline::CVPipeline()
+CVPipeline::CVPipeline(const std::vector<std::string> &model_folders)
 {
   cv::ocl::setUseOpenCL(true);
 
@@ -37,7 +40,7 @@ CVPipeline::CVPipeline()
 
   // Initialize Processors. The key is what /cv/process selects by; order only sets the GUI
   // list.
-  auto add = [this](const char* key, std::unique_ptr<ICVProcessor> p) {
+  auto add = [this](const std::string& key, std::unique_ptr<ICVProcessor> p) {
     m_processor_keys.push_back(key);
     m_processors.push_back(std::move(p));
   };
@@ -49,6 +52,40 @@ CVPipeline::CVPipeline()
   add("graphseg", std::make_unique<ProcessorGraphSeg>());
   add("seeds", std::make_unique<ProcessorSEEDS>());
   add("textureenergy", std::make_unique<ProcessorTextureEnergy>());
+
+  // Described image models (models/<name>.json): each loads now, so a wrong description or a
+  // network that will not load shows at boot.
+  std::string folder_list;
+  for (const std::string& f : model_folders)
+    folder_list += (folder_list.empty() ? "" : ", ") + f;
+  const std::vector<ModelDescription> descriptions = findModelDescriptions(
+      model_folders, std::set<std::string>(m_processor_keys.begin(), m_processor_keys.end()));
+  std::string not_fetched, loaded;
+  for (const ModelDescription& d : descriptions)
+  {
+    if (!std::filesystem::exists(d.model))
+    {
+      not_fetched +=
+          (not_fetched.empty() ? "" : ", ") + std::filesystem::path(d.model).filename().string();
+      continue;
+    }
+    auto proc = std::make_unique<ProcessorImageModel>(d);
+    if (!proc->problem().empty())
+    {
+      std::cerr << "\033[1;31m[CVPipeline] " << d.file << ": " << proc->problem()
+                << "; not loaded\033[0m" << std::endl;
+      continue;
+    }
+    add(d.name, std::move(proc));
+    loaded += (loaded.empty() ? "" : ", ") + d.name;
+  }
+  if (!not_fetched.empty())
+    std::cerr << "\033[1;33m[CVPipeline] not fetched: " << not_fetched
+              << "; run scripts/fetch_models.py\033[0m" << std::endl;
+  if (!loaded.empty())
+    std::cout << "[CVPipeline] models: " << loaded << " (" << folder_list << ")" << std::endl;
+  if (descriptions.empty() && !model_folders.empty())
+    std::cout << "[CVPipeline] no model descriptions in " << folder_list << std::endl;
 
   m_running = {m_processors[0].get()};
 }

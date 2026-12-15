@@ -35,7 +35,7 @@ class LuaCoreProcess
 {
   // Declared first: destroyed last.
   UDPServer m_udp;
-  CVPipeline m_cv;
+  std::unique_ptr<CVPipeline> m_cv; // made in init(), once paths.models is known
 
 public:
   // --- Public API ---

@@ -2,4 +2,6 @@
 
 return {
     "texturesynthesis-test",
+    "selfie-test",
+    "pphumanseg-test",
 }

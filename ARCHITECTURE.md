@@ -28,8 +28,8 @@ The architecture is built on several key software engineering principles:
 
 * **Responsibility:** To act as the OS-level application wrapper. It manages the window, the `CueRunner`, and the main loop.
 * **Key Interactions:**
-    * **Owns** the `CueRunner`, `GLWindow`, and `Scene`, and holds the UDP server and the CV engine as members (`m_udp`, `m_cv`, declared first so they are destroyed last). It inherits from nothing.
-    *   Every thread that enters it is wired in `init()`: `m_cv.setGeometryCallback` / `setMappingCallback` (analysis threads, set before the cameras start) and `m_udp.setReceiveCallback` (the listener thread, set immediately before `m_udp.start()`).
+    * **Owns** the `CueRunner`, `GLWindow`, and `Scene`, and holds the UDP server and the CV engine as members (`m_udp`, `m_cv`, declared first so they are destroyed last; `m_cv` is a `unique_ptr` made in `init()` right after the config loads, because `paths.models` is its constructor's argument). It inherits from nothing.
+    *   Every thread that enters it is wired in `init()`: `m_cv->setGeometryCallback` / `setMappingCallback` (analysis threads, set before the cameras start) and `m_udp.setReceiveCallback` (the listener thread, set immediately before `m_udp.start()`).
     *   **The console thread** (`cue_app::CueConsole`, `src/app/CueConsole.hpp`, member `m_console`): started at the very end of `init()` only when stdin is a terminal, and stopped first in `stop()`, before `cue_app::disconnect`, so no console command spawns a voice after the app's voices are freed. It `select()`s on stdin and a wake pipe, runs each line (cue commands, `/address args` lines through `receivedBundle` as a second caller beside the UDP thread, else `CueRunner::evalLua`), and never quits the app; end of input closes only the console.
     *   **The GUI** (`GUI`) owns two ImGui + ImPlot contexts: the operator window's (view 0: the inspector, with its "Cue" menu (choose an entry to enter that cue), and object labels; `imgui.ini`) and the **Analysis window**'s, a separate GLFW window sharing view 0's GL context. The Analysis window is not a view: it is not in `Views`, never shows the picture, never paces, and its swap uses interval 0; `presentAnalysis()` renders and swaps it after `swapAll`. It holds the "CV Analysis" parameter section, Raw OSC Data, the OSC log and the plots (the inspector keeps every parameter section, CV Analysis included). It gets the app's key callback only (keys reach cues as in the operator window, gated by `wantsKeyboard(window)`; clicks and the cursor do not). Each public call sets its own ImGui/ImPlot context and leaves the operator one current. Every frame each free ImGui window is capped to its display and kept on it. `docs/analysis-window-plan.md`.
     *   Forwards GLFW input events to the `CueRunner`, after filtering out the keys it claims for itself (§8a) and anything the inspector wants. Cursor movement is the exception: it is stored for polling rather than forwarded (§7d).
@@ -196,7 +196,8 @@ the named images (`StatLayer`s) the contours' pixel stats are measured over. Pro
 layers are "color channels + focus layers of one image" return `colorLayers(image, color_mode)`,
 where `color_mode` is the pipeline's one `/cv/color_mode`;
 Canny adds its edge image, DenseFlow its flow layers (masked by its motion mask, so a still interior
-does not dilute them) and `moving` (that mask as 0 and 1), TextureSynthesis its threshold.
+does not dilute them) and `moving` (that mask as 0 and 1), TextureSynthesis its threshold, a
+described image model (`models/<name>.json`) its mask, 0-255, named `<name>`.
 
 With several processors running (§3d), the first one's threshold image is the one searched, and
 `CVPipeline::statLayers` joins all their layers in list order, keeping the first of two with one
@@ -254,6 +255,7 @@ To achieve 60fps at 1080p, we avoid deep copying memory (`cv::Mat::clone`) where
 `CVPipeline`'s constructor builds every processor at boot, each under a short key (`basic`, `difference`,
 `canny`, `denseflow`, `texturesynthesis`, `graphseg`, `seeds`, `textureenergy`). Building them all up
 front means switching mid-performance never stalls on construction, e.g. the ONNX model load.
+Each `models/<name>.json` found in the folders `paths.models` lists adds one more, a `ProcessorImageModel` under the file's stem (`"basic selfie"`): its network loads at boot and is checked there (one 1x3xHxW float input, a test forward pass), and a description whose network file is not fetched (`scripts/fetch_models.py`) is skipped with one yellow line.
 `/cv/process` lists the ones to run by key, separated by spaces (`"basic denseflow"`), or `"none"` for
 passthrough. The first finds the contours and publishes the CV textures; every one's layers are
 measured over those contours. They run one after another on the camera thread. A list that cannot run
@@ -473,7 +475,8 @@ The main configuration file defines all runtime settings:
     }
   },
   "paths": {
-    "shaders": ["shaders/", "shader-lib/"]
+    "shaders": ["shaders/", "shader-lib/"],
+    "models": ["models/"]
   },
   "cameras": [...]
 }

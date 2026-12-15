@@ -2,7 +2,9 @@
 
 Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 2026-12-14
 (`src/cv/models/ModelRunner`); load check done (results under Order). Step 2 designed in chat
-2026-12-15 (R7, R8, implementation decisions at the end of R8), not built; steps 3-4 not started. Each model gets a manual test cue in
+2026-12-15 (R7, R8, implementation decisions at the end of R8) and built 2026-12-15
+(`ProcessorImageModel`, `models/selfie.json`, `models/pphumanseg.json`, `scripts/fetch_models.py`;
+notes as built at the end of R8), run on a camera in lua_core 2026-12-15 (both test cues work); steps 3-4 not started. Each model gets a manual test cue in
 `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open were not discussed
 unless they say so.
 
@@ -243,6 +245,26 @@ Measured 2026-12-15, for the spec:
   `latest`; its md5 matches Google's), PP-HumanSeg from opencv_zoo on GitHub (its LFS etag is the
   file's sha256). Licences: PP-HumanSeg Apache 2.0 (its opencv_zoo folder); selfie Apache 2.0 per
   MediaPipe's Selfie Segmentation model card, not confirmed to be the card for this 2023 file.
+
+As built, 2026-12-15 (details the spec left open, settled while auditing):
+
+- **A refused description still claims its name.** `findModelDescriptions` checks for an earlier
+  folder's description of the same name before parsing, as `UserOperations` does for an operation, so
+  a broken description in a project folder is not replaced by the repo's: the name is unavailable,
+  and the red line says why.
+- The `not fetched` line names the network files (`selfie_segmenter.tflite`), not the descriptions.
+  `no model descriptions in <folders>` prints only when `paths.models` names a folder.
+- The fetch script refuses a `model` that is not a plain file name, as the parser does, and a download
+  shorter than its `Content-Length` is its own error: `read(n)` returns short rather than raising when
+  the connection ends early. Measured: inside the Claude Code Bash sandbox, Python's `urllib` through
+  its proxy lost the end of a download most times (curl through the same proxy did not), so there the
+  script has to be run outside the sandbox; outside it, both files fetched at the first try.
+- Measured with both networks fetched (test g): both load and pass the boot checks (1x3xHxW float
+  input, the zero-image forward pass), and the 64x48 frame through `CVPipeline` gives a layer named
+  after the model beside `basic`'s five, and a 0/255 `mask` when the model runs first. On a camera,
+  both `proj/ml-dev/` cues run and give a working mask (2026-12-15).
+- `mobilenet_v3_features.onnx` reports its input as `-1x3x-2x-3` (free H and W), so as a description
+  it would be refused with `no fixed size`, which is what the rule is for.
 
 ## Order
 

@@ -33,3 +33,7 @@ proj/*/media/
 # written by the app at every boot
 proj/*/osc_types.lua
 proj/*/gl_types.lua
+
+# network files: fetched by scripts/fetch_models.py (descriptions in models/*.json are committed)
+**/models/*.onnx
+**/models/*.tflite
