@@ -90,6 +90,8 @@ MapOSC AnalysisData::getOSC() const
         osc.addMessage("/pix/" + name + "/std", stds);
     }
 
+    for (const PointSet &set : point_sets)
+        osc.addMessage("/" + set.name + "/count", (int)set.id.size());
 
     return osc;
 }

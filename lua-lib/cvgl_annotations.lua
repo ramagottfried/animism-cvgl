@@ -280,6 +280,76 @@ function AnalysisData:contour_points(i) end
 ---@return integer
 function AnalysisData:num_contours() end
 
+---Point sets, from a points model (`/cv/models`; the set is the model's name, e.g. "movenet").
+---Positions are 0-1 of the frame, y up, as `contour_points`. Instance and point indices are
+---1-based. A frame with no point sets (no CV) reads every set as empty; a name that is not a
+---set otherwise raises an error listing the known ones.
+---The started / continued / ended lists are against the last frame the cue ran; timer and osc
+---ticks see the same lists, so handle them on "frame".
+---@param set string
+---@return integer
+function AnalysisData:num_instances(set) end
+
+---@param set string
+---@return integer
+function AnalysisData:num_points(set) end
+
+---1-based index of a point by its name in the model's description; nil when the set reads empty.
+---@param set string
+---@param name string
+---@return integer?
+function AnalysisData:point_index(set, name) end
+
+---@param set string
+---@param i integer instance
+---@param k integer point
+---@return number 0 out of range
+function AnalysisData:point_x(set, i, k) end
+
+---@param set string
+---@param i integer instance
+---@param k integer point
+---@return number 0 out of range
+function AnalysisData:point_y(set, i, k) end
+
+---@param set string
+---@param i integer instance
+---@param k integer point
+---@return number 0 out of range
+function AnalysisData:point_score(set, i, k) end
+
+---An id that stays the same while the instance is tracked, and is never reused (0 is a real id).
+---@param set string
+---@param i integer
+---@return integer -1 out of range
+function AnalysisData:instance_id(set, i) end
+
+---@param set string
+---@param i integer
+---@return number 0 out of range
+function AnalysisData:instance_score(set, i) end
+
+---Centre x, centre y, width, height (0-1, y up).
+---@param set string
+---@param i integer
+---@return number x, number y, number w, number h  all 0 out of range
+function AnalysisData:box(set, i) end
+
+---Instances (1-based indices) whose id the cue did not see in the last frame it ran.
+---@param set string
+---@return integer[]
+function AnalysisData:instances_started(set) end
+
+---Instances (1-based indices) whose id the cue saw in the last frame it ran.
+---@param set string
+---@return integer[]
+function AnalysisData:instances_continued(set) end
+
+---Ids (not indices: those instances are gone) seen in the last frame the cue ran and not in this one.
+---@param set string
+---@return integer[]
+function AnalysisData:instances_ended(set) end
+
 ---Seconds (system clock, since the Unix epoch) when the camera handed this frame to the app,
 ---before analysis, so analysis load does not move it. Use differences between frames: a step
 ---in the system clock gives one bad gap. 0 when no frame was submitted (no camera).

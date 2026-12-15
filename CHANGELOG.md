@@ -6,6 +6,36 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-15 — points models: pose with MoveNet (`/cv/models`)
+
+Step 3 of `docs/ml-models-plan.md`. A description with `decoder: { kind: "movenet", points: [...] }`
+(`models/movenet.json`: 17 named points) is a points model, not a `/cv/process` processor: selected
+by the new `/cv/models` (names separated by spaces, `"none"` at app start; a points name in
+`/cv/process`, or an image name in `/cv/models`, is refused naming the right setting). Each runs on
+a thread of its own on the newest frame; its newest result is attached to every analysis frame. Per
+model: `/cv/<name>/min_score` (default 0.2) and `/cv/<name>/track_radius` (default 0.2).
+
+Lua, on `analysis`, the set being the model's name: `num_instances(set)`, `num_points(set)`,
+`point_index(set, name)`, `point_x` / `point_y` / `point_score(set, i, k)`, `instance_id(set, i)`,
+`instance_score(set, i)`, `box(set, i)` (centre x, centre y, w, h), and `instances_started(set)`,
+`instances_continued(set)` (1-based indices), `instances_ended(set)` (ids). Positions are 0-1 of the
+frame, y up, as `contour_points`; a point in the padding lies a little outside 0-1. Ids count up from
+0 per set and are never reused. The three event lists compare ids with the last frame the cue ran
+(timer and osc ticks see the same lists; handle them on `"frame"`). An unknown set or point name is
+a Lua error listing the known ones; a frame with no point sets at all (no CV) reads every set as
+empty. The inspector shows `/<name>/count`. Test cue: `proj/ml-dev/movenet-test.lua`.
+
+Every description now has a required `"fit"` (`"stretch"` or `"pad"`: scaled to fit, centred, the
+rest black, the border taken off the output) and an optional `"size": [W, H]` for a network whose
+input size is free (refused when the network fixes it). `selfie.json` and `pphumanseg.json` gained
+`"fit": "stretch"`; a description without `fit` is refused. A points kind accepts an NHWC and an
+int32 input.
+
+Lines drawn by `line_extrude` (`lua_shape`, `lua_bezier`, the auto hull and min-rect) now draw a
+path that turns straight back on itself, as the skeleton does along each limb: `line_extrude.vs`
+averaged the two directions at a corner, which is zero at a reversal, so both segments meeting
+there vanished.
+
 ## 2026-12-15 — described image models (`models/<name>.json`)
 
 Step 2 of `docs/ml-models-plan.md`. A JSON file in a folder `paths.models` lists (default

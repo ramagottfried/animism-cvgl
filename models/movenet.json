@@ -1,0 +1,17 @@
+{
+  "model": "movenet_multipose_lightning.onnx",
+  "color": "rgb",
+  "mean": 0.0,
+  "std": 0.00392156862745098,
+  "size": [256, 256],
+  "fit": "pad",
+  "decoder": {
+    "kind": "movenet",
+    "points": ["nose", "left_eye", "right_eye", "left_ear", "right_ear",
+               "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+               "left_wrist", "right_wrist", "left_hip", "right_hip",
+               "left_knee", "right_knee", "left_ankle", "right_ankle"]
+  },
+  "source": "https://huggingface.co/Xenova/movenet-multipose-lightning/resolve/8506174df310cf154b97352afa98d1ea4b1e4b47/onnx/model.onnx",
+  "sha256": "60f724a56f0119d22d2afcf530019db307c77d4ea598eb5bd53bb65afe93930d"
+}

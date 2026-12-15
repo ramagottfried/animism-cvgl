@@ -1,5 +1,6 @@
 #include "cv/ContourSet.hpp"
 #include "cv/ConvexHull.hpp"
+#include "cv/NearestMatch.hpp"
 #include "params/ParameterHelpers.hpp"
 #include "utils/HelperFunctions.hpp"
 #include <algorithm>
@@ -499,24 +500,10 @@ void ContourSet::track(AnalysisData &data)
     double radius_max = m_track_radius;
 
     // Match with prev
+    const NearestMatch match = matchNearest(m_prev_data.centroids, data.centroids, radius_max);
     for (size_t j = 0; j < m_prev_data.centroids.size(); j++)
     {
-      double min_dist = radius_max;
-      int closest_idx = -1;
-
-      for (size_t i = 0; i < data.centroids.size(); i++)
-      {
-        double delta = norm(data.centroids[i] - m_prev_data.centroids[j]);
-        if (delta <= radius_max && data.id[i] == -1)
-        {
-          if (min_dist >= delta)
-          {
-            min_dist = delta;
-            closest_idx = i;
-          }
-        }
-      }
-
+      const int closest_idx = match.prev_to_cur[j];
       if (closest_idx > -1)
       {
         data.id[closest_idx] = m_prev_data.id[j];

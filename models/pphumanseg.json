@@ -3,6 +3,7 @@
   "color": "rgb",
   "mean": 0.5,
   "std": 0.5,
+  "fit": "stretch",
   "decoder": { "kind": "image", "channel": 1 },
   "source": "https://github.com/opencv/opencv_zoo/raw/main/models/human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx",
   "sha256": "552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24"

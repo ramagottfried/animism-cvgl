@@ -16,6 +16,7 @@
 #include "utils/NewestGate.hpp"
 #include "params/IControllable.hpp"
 
+#include "cv/models/PointsModel.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 
 class CVPipeline : public IControllable
@@ -74,6 +75,12 @@ public:
 
   // Names /cv/process accepts, in m_processors order; "none" (passthrough) is not listed.
   const std::vector<std::string>& getProcessorKeys() const { return m_processor_keys; }
+
+  // The points models (decoder.kind "movenet"), in /cv/models order; set once at construction.
+  const std::vector<std::unique_ptr<PointsModel>> &getPointsModels() const { return m_points_models; }
+
+  // The selected points models' names, as /cv/models takes them ("none" when none).
+  std::string modelNames() const;
 
   // Every processor, running or not (their parameters are all registered at startup).
   const std::vector<std::unique_ptr<ICVProcessor>>& getProcessors() const { return m_processors; }
@@ -146,6 +153,9 @@ protected:
   // Every available strategy.
   std::vector<std::unique_ptr<ICVProcessor>> m_processors;
   std::vector<std::string> m_processor_keys; // parallel to m_processors
+  // The described models of a points kind, made once in the constructor. Declared before
+  // m_thread_pool, whose tasks call latest(): the pool is joined first.
+  std::vector<std::unique_ptr<PointsModel>> m_points_models;
   // Processor change count: bumped by a real processor change (selectProcessors).
   std::atomic<uint64_t> m_n_processor_changes{1};
   // Makes (m_n_processor_changes, m_n_tracking_restarts, m_running) change and be read together,
@@ -163,6 +173,9 @@ protected:
   // stay), then selectProcessors.
   void setProcess(const std::string &names);
   void selectProcessors(std::vector<ICVProcessor *> running);
+  // /cv/models: parses the names like setProcess, refuses what is not a points model (red line,
+  // nothing changes), then selects them. Lock order: m_select_lock -> a model's lock.
+  void setModels(const std::string &names);
   // Every processor's layers, in list order; of two with one name, the first.
   static std::vector<StatLayer> statLayers(const std::vector<ICVProcessor::AnalysisInput> &inputs,
                                            int color_mode);

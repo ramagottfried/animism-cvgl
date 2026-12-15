@@ -554,8 +554,10 @@ CV processors (`src/cv/processors/`, `ICVProcessor` base) are the pluggable anal
 exported via `scripts/export_mobilenet.py`) for texture/channel-based segmentation, through a
 `ModelRunner` (`src/cv/models/`): the network, its lock and `<prefix>/path` reload, which every
 model in `docs/ml-models-plan.md` will share.
-A `models/<name>.json` description makes a `ProcessorImageModel` (a segmentation mask as a stat layer
-named `<name>`, selected in `/cv/process` by that name); network files are fetched by
+A `models/<name>.json` description of an image kind makes a `ProcessorImageModel` (a segmentation mask
+as a stat layer named `<name>`, selected in `/cv/process` by that name); one of a points kind (`movenet`)
+makes a `PointsModel` (people with 17 points each, read by `analysis:num_instances("movenet")` and the
+rest), selected in `/cv/models` and run on a thread of its own; network files are fetched by
 `scripts/fetch_models.py`, not committed.
 A processor only makes images: the one contours are found in, and the layers their pixel stats are
 measured over. `/cv/process` lists the ones to run (`"basic denseflow"`): the first finds the

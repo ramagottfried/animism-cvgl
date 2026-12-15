@@ -10,7 +10,8 @@ using nlohmann::json;
 
 namespace
 {
-const char *const kKeys[] = {"model", "color", "mean", "std", "decoder", "source", "sha256"};
+const char *const kKeys[] = {"model", "color", "mean", "std", "fit", "decoder", "source", "sha256"};
+const char *const kOptionalKeys[] = {"size"};
 
 bool isNumber(const json &v)
 {
@@ -59,6 +60,8 @@ std::optional<ModelDescription> parseModelDescription(const json &j, const fs::p
     }
   for (auto it = j.begin(); it != j.end(); ++it)
     if (std::none_of(std::begin(kKeys), std::end(kKeys),
+                     [&](const char *k) { return it.key() == k; }) &&
+        std::none_of(std::begin(kOptionalKeys), std::end(kOptionalKeys),
                      [&](const char *k) { return it.key() == k; }))
     {
       error = "unknown key \"" + it.key() + "\"";
@@ -104,37 +107,87 @@ std::optional<ModelDescription> parseModelDescription(const json &j, const fs::p
       return std::nullopt;
     }
 
+  if (!j["fit"].is_string() || (j["fit"] != "stretch" && j["fit"] != "pad"))
+  {
+    error = "\"fit\" must be \"stretch\" or \"pad\"";
+    return std::nullopt;
+  }
+  d.pad = j["fit"] == "pad";
+
+  if (j.contains("size"))
+  {
+    const json &sz = j["size"];
+    if (!sz.is_array() || sz.size() != 2 || !sz[0].is_number_integer() ||
+        !sz[1].is_number_integer() || sz[0].get<long long>() <= 0 || sz[1].get<long long>() <= 0)
+    {
+      error = "\"size\" must be [width, height], two integers > 0";
+      return std::nullopt;
+    }
+    d.size = cv::Size(sz[0].get<int>(), sz[1].get<int>());
+  }
+
   const json &dec = j["decoder"];
   if (!dec.is_object())
   {
     error = "\"decoder\" must be an object";
     return std::nullopt;
   }
-  for (const char *k : {"kind", "channel"})
-    if (!dec.contains(k))
-    {
-      error = std::string("missing key \"decoder.") + k + "\"";
-      return std::nullopt;
-    }
+  if (!dec.contains("kind"))
+  {
+    error = "missing key \"decoder.kind\"";
+    return std::nullopt;
+  }
+  if (!dec["kind"].is_string() || (dec["kind"] != "image" && dec["kind"] != "movenet"))
+  {
+    error = "decoder.kind \"" +
+            (dec["kind"].is_string() ? dec["kind"].get<std::string>() : dec["kind"].dump()) +
+            "\": known kinds: image, movenet";
+    return std::nullopt;
+  }
+  d.kind =
+      dec["kind"] == "movenet" ? ModelDescription::Kind::Movenet : ModelDescription::Kind::Image;
+  const char *const kindKey = d.kind == ModelDescription::Kind::Movenet ? "points" : "channel";
+  if (!dec.contains(kindKey))
+  {
+    error = std::string("missing key \"decoder.") + kindKey + "\"";
+    return std::nullopt;
+  }
   for (auto it = dec.begin(); it != dec.end(); ++it)
-    if (it.key() != "kind" && it.key() != "channel")
+    if (it.key() != "kind" && it.key() != kindKey)
     {
       error = "unknown key \"decoder." + it.key() + "\"";
       return std::nullopt;
     }
-  if (!dec["kind"].is_string() || dec["kind"] != "image")
+  if (d.kind == ModelDescription::Kind::Image)
   {
-    error = "decoder.kind \"" +
-            (dec["kind"].is_string() ? dec["kind"].get<std::string>() : dec["kind"].dump()) +
-            "\": known kinds: image";
-    return std::nullopt;
+    if (!dec["channel"].is_number_integer() || dec["channel"].get<long long>() < 0)
+    {
+      error = "\"decoder.channel\" must be an integer >= 0";
+      return std::nullopt;
+    }
+    d.channel = dec["channel"].get<int>();
   }
-  if (!dec["channel"].is_number_integer() || dec["channel"].get<long long>() < 0)
+  else
   {
-    error = "\"decoder.channel\" must be an integer >= 0";
-    return std::nullopt;
+    const json &pts = dec["points"];
+    const char *const why = "\"decoder.points\" must be a non-empty list of distinct names "
+                            "([a-z0-9_]+)";
+    if (!pts.is_array() || pts.empty())
+    {
+      error = why;
+      return std::nullopt;
+    }
+    for (const json &p : pts)
+    {
+      if (!p.is_string() || !nameFits(p.get<std::string>()) ||
+          std::find(d.points.begin(), d.points.end(), p.get<std::string>()) != d.points.end())
+      {
+        error = std::string(why) + (p.is_string() ? ": \"" + p.get<std::string>() + "\"" : "");
+        return std::nullopt;
+      }
+      d.points.push_back(p.get<std::string>());
+    }
   }
-  d.channel = dec["channel"].get<int>();
 
   if (!j["source"].is_string())
   {

@@ -3,6 +3,7 @@
 #include <opencv2/core.hpp>
 #include <Eigen/Dense>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -19,6 +20,23 @@ struct PixStats
   double dev_sum = 0;
   double variance = 0;
   long count = 0;
+};
+
+// One points model's instances in a frame (docs/ml-models-plan.md R9). Positions are in the
+// contours' space: 0-1 of the frame's width and height, y up; a point in the padding lies a
+// little outside 0-1.
+struct PointSet
+{
+  std::string name;                     // the model's: /cv/models, the Lua set name
+  std::vector<std::string> point_names; // decoder.points
+  // Per instance i, in the network's order, those under /cv/<name>/min_score left out:
+  std::vector<int> id;           // the same from result to result; never reused (R9)
+  std::vector<float> score;      // the instance's
+  std::vector<cv::Vec4f> box;    // centre x, centre y, w, h
+  std::vector<float> x, y, point_score; // point k of instance i at [i * point_names.size() + k]
+  // Against the last frame the cue ran, filled by CueRunner (deriveInstanceEvents); empty before:
+  std::vector<int32_t> started_idx, continued_idx; // 0-based instance indices
+  std::vector<int> ended_id;                       // ascending
 };
 
 struct AnalysisData
@@ -123,6 +141,10 @@ struct AnalysisData
   // CVPipeline's tracking-restart count when the frame was accepted; bumped by a real processor
   // change and by /cv/track/reset; 0 = never stamped. Not exposed to Lua.
   uint64_t n_tracking_restarts = 0;
+
+  // One per loaded points model, attached by CVPipeline::runTracking; none where no CV ran
+  // (lua_cli, no camera).
+  std::vector<PointSet> point_sets;
 
   void initSizeFromIdx()
   {

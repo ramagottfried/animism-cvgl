@@ -391,6 +391,11 @@ void LuaCoreProcess::initMainParamHandlers()
     m_params.add("CV Analysis", p->getParameters(),
                  [this, p] { return m_cv->isRunning(p); });
   }
+  for (const auto &model : m_cv->getPointsModels())
+  {
+    PointsModel *pm = model.get();
+    m_params.add("CV Analysis", pm->getParameters(), [pm] { return pm->selected(); });
+  }
 
   if (m_scene)
   {

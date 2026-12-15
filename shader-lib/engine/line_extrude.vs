@@ -24,8 +24,10 @@ void main()
         // End of the line: use the backward direction.
         line_direction = normalize(dir_to_current);
     } else {
-        // Middle of the line: average the directions for a miter join.
-        line_direction = normalize(normalize(dir_to_current) + normalize(dir_from_current));
+        // Middle of the line: average the directions for a miter join. A path that turns straight
+        // back (out and back along a limb) has no average: take the incoming direction.
+        vec2 sum = normalize(dir_to_current) + normalize(dir_from_current);
+        line_direction = length(sum) < 0.0001 ? normalize(dir_to_current) : normalize(sum);
     }
 
     // Calculate the perpendicular normal.

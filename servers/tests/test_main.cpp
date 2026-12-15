@@ -19,33 +19,36 @@ using json = nlohmann::json;
 #include "camera/VideoPlayer.hpp"
 #include "camera/CameraBase.hpp"
 
-#include "app/ConfigLoader.hpp"
-#include "lua/CueRunner.hpp"
-#include "gl/scene/IsfOperation.hpp"
-#include "io/MapOSC.hpp"
-#include "utils/NewestGate.hpp"
-#include "io/OscRouting.hpp"
-#include "ui/PlotStore.hpp"
-#include "gl/window/Recording.hpp"
-#include "gl/Transform2D.hpp"
-#include "lua/OscAutocomplete.hpp"
-#include "params/ParameterRegistry.hpp"
-#include "params/ParameterHelpers.hpp"
-#include "lua/SettingsDump.hpp"
 #include "app/AppStatus.hpp"
+#include "app/ConfigLoader.hpp"
 #include "app/CueConsole.hpp"
-#include "sc/SuperColliderManager.hpp"
-#include "cv/processors/ICVProcessor.hpp"
-#include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/AnalysisData.hpp"
 #include "cv/CVPipeline.hpp"
+#include "cv/NearestMatch.hpp"
 #include "cv/models/ModelDescription.hpp"
+#include "cv/models/ModelInput.hpp"
+#include "cv/models/PointsModel.hpp"
+#include "cv/processors/ICVProcessor.hpp"
+#include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/processors/ProcessorImageModel.hpp"
-#include "gl/window/GLWindow.hpp"
-#include "utils/HelperFunctions.hpp"
-#include "gl/window/Recorder.hpp"
+#include "gl/Transform2D.hpp"
+#include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/Scene.hpp"
+#include "gl/window/GLWindow.hpp"
+#include "gl/window/Recorder.hpp"
+#include "gl/window/Recording.hpp"
 #include "gl/window/Views.hpp"
+#include "io/MapOSC.hpp"
+#include "io/OscRouting.hpp"
+#include "lua/CueRunner.hpp"
+#include "lua/OscAutocomplete.hpp"
+#include "lua/SettingsDump.hpp"
+#include "params/ParameterHelpers.hpp"
+#include "params/ParameterRegistry.hpp"
+#include "sc/SuperColliderManager.hpp"
+#include "ui/PlotStore.hpp"
+#include "utils/HelperFunctions.hpp"
+#include "utils/NewestGate.hpp"
 #include <cmath>
 
 // --- FFI Initialization ---
@@ -7294,9 +7297,10 @@ static bool test_osc_namespace_cv()
   reg.add("cv", all);
   reg.addReset("cv", "/cv/");
   reg.rememberStartValues();
-  // Not the model's path, which would load one, nor its layer's index, refused when none is loaded.
+  // Not the model's path, which would load one, nor its layer's index, refused when none is loaded,
+  // nor /cv/models, whose only choice is "none" with no points model loaded.
   reportReset(reg, "/cv/", "4 /cv/reset restores every setting", report,
-              {"/cv/texturesynthesis/path", "/cv/texturesynthesis/layer/index"});
+              {"/cv/texturesynthesis/path", "/cv/texturesynthesis/layer/index", "/cv/models"});
   return ok;
 }
 
@@ -10477,16 +10481,14 @@ static bool test_model_descriptions()
     return nlohmann::json::parse(in);
   };
   auto writeJson = [](const fs::path &p, const nlohmann::json &j) { std::ofstream(p) << j.dump(2); };
-  const nlohmann::json good = {{"model", "net.onnx"},
-                               {"color", "rgb"},
-                               {"mean", 0.5},
-                               {"std", {0.5, 0.25, 1.0}},
-                               {"decoder", {{"kind", "image"}, {"channel", 1}}},
-                               {"source", "file:///x"},
-                               {"sha256", "00"}};
+  const nlohmann::json good = {
+      {"model", "net.onnx"},   {"color", "rgb"},
+      {"mean", 0.5},           {"std", {0.5, 0.25, 1.0}},
+      {"fit", "stretch"},      {"decoder", {{"kind", "image"}, {"channel", 1}}},
+      {"source", "file:///x"}, {"sha256", "00"}};
 
   // a. the shipped descriptions
-  for (const char *name : {"selfie", "pphumanseg"})
+  for (const char *name : {"selfie", "pphumanseg", "movenet"})
   {
     const fs::path f = fs::path("..") / "models" / (std::string(name) + ".json");
     std::string err;
@@ -10501,6 +10503,17 @@ static bool test_model_descriptions()
     }
     report((std::string("a ") + name + " parses").c_str(), d && d->name == name,
            d ? d->model : err);
+    if (!d)
+      continue;
+    if (std::string(name) == "movenet")
+      report("a movenet: points, 17, left_wrist, 256x256, pad",
+             d->kind == ModelDescription::Kind::Movenet && d->points.size() == 17 &&
+                 d->points[9] == "left_wrist" && d->size && *d->size == cv::Size(256, 256) &&
+                 d->pad,
+             std::to_string(d->points.size()) + " points");
+    else
+      report((std::string("a ") + name + ": stretch, no size").c_str(),
+             d->kind == ModelDescription::Kind::Image && !d->pad && !d->size, "");
   }
 
   // b. each refusal names its key
@@ -10511,7 +10524,7 @@ static bool test_model_descriptions()
       auto d = parseModelDescription(j, "x/net.json", err);
       report(what, !d && err.find(key) != std::string::npos, err.empty() ? "accepted" : err);
     };
-    for (const char *k : {"model", "color", "mean", "std", "decoder", "source", "sha256"})
+    for (const char *k : {"model", "color", "mean", "std", "fit", "decoder", "source", "sha256"})
     {
       nlohmann::json j = good;
       j.erase(k);
@@ -10531,7 +10544,43 @@ static bool test_model_descriptions()
     refused("b std 0", j, "std");
     j = good;
     j["decoder"]["kind"] = "points";
-    refused("b decoder.kind points", j, "decoder.kind");
+    refused("b decoder.kind points", j, "image, movenet");
+    j = good;
+    j["fit"] = "crop";
+    refused("b fit crop", j, "fit");
+    for (const nlohmann::json &sz : {nlohmann::json::array({256}), nlohmann::json::array({0, 256}),
+                                     nlohmann::json::array({256.5, 256}), nlohmann::json("256")})
+    {
+      j = good;
+      j["size"] = sz;
+      refused(("b size " + sz.dump()).c_str(), j, "\"size\"");
+    }
+    nlohmann::json mv = good;
+    mv["decoder"] = {{"kind", "movenet"}, {"points", {"nose", "left_eye"}}};
+    {
+      std::string err;
+      auto d = parseModelDescription(mv, "x/net.json", err);
+      report("b movenet parses",
+             d && d->kind == ModelDescription::Kind::Movenet && d->points.size() == 2, err);
+    }
+    j = mv;
+    j["decoder"].erase("points");
+    refused("b movenet without points", j, "decoder.points");
+    j = mv;
+    j["decoder"]["points"] = nlohmann::json::array();
+    refused("b movenet points []", j, "decoder.points");
+    j = mv;
+    j["decoder"]["points"] = {"nose", "nose"};
+    refused("b movenet points duplicate", j, "decoder.points");
+    j = mv;
+    j["decoder"]["points"] = {"Nose"};
+    refused("b movenet points Nose", j, "decoder.points");
+    j = mv;
+    j["decoder"]["channel"] = 0;
+    refused("b movenet with channel", j, "decoder.channel");
+    j = good;
+    j["decoder"]["points"] = {"nose"};
+    refused("b image with points", j, "decoder.points");
     j = good;
     j["decoder"]["what"] = 1;
     refused("b unknown decoder key", j, "decoder.what");
@@ -10719,6 +10768,383 @@ static bool test_model_descriptions()
   return ok;
 }
 
+// Points models (docs/ml-models-plan.md R9): fitting into the input, movenet decoding, instance
+// ids, the cue's events and, when the network is fetched, the real model through CVPipeline.
+static bool test_points_models()
+{
+  std::cout << "\n--- Testing points models ---" << std::endl;
+  namespace fs = std::filesystem;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto near = [](double a, double b) { return std::abs(a - b) < 1e-4; };
+
+  // a. fitContent, inputToImage, outputContent
+  {
+    const cv::Size net(256, 256);
+    report("a pad 1920x1080",
+           fitContent(true, cv::Size(1920, 1080), net) == cv::Rect(0, 56, 256, 144), "");
+    report("a pad 1080x1920",
+           fitContent(true, cv::Size(1080, 1920), net) == cv::Rect(56, 0, 144, 256), "");
+    report("a stretch", fitContent(false, cv::Size(1920, 1080), net) == cv::Rect(0, 0, 256, 256),
+           "");
+    const cv::Rect c(0, 56, 256, 144);
+    const cv::Point2f p = inputToImage(c, net, cv::Point2f(0.25f, 56 / 256.f));
+    const cv::Point2f q = inputToImage(c, net, cv::Point2f(0.5f, 0.5f));
+    report("a inputToImage", near(p.x, 0.25) && near(p.y, 0) && near(q.x, 0.5) && near(q.y, 0.5),
+           "");
+    report("a outputContent", outputContent(c, net, cv::Size(128, 128)) == cv::Rect(0, 28, 128, 72),
+           "");
+  }
+
+  // b. fitImage
+  {
+    cv::Mat white(20, 40, CV_8UC3, cv::Scalar(255, 255, 255));
+    cv::Mat padded = fitImage(white, true, cv::Size(20, 20));
+    bool good = padded.size() == cv::Size(20, 20) && padded.type() == CV_8UC3;
+    for (int y = 0; good && y < 20; ++y)
+      for (int x = 0; x < 20; ++x)
+      {
+        const bool inside = y >= 5 && y < 15;
+        if (padded.at<cv::Vec3b>(y, x) != (inside ? cv::Vec3b(255, 255, 255) : cv::Vec3b(0, 0, 0)))
+          good = false;
+      }
+    report("b pad: rows 0-4 and 15-19 zero, 5-14 white", good, "");
+    cv::Mat stretched = fitImage(white, false, cv::Size(20, 20));
+    report("b stretch: all white", cv::countNonZero(stretched.reshape(1)) == 20 * 20 * 3, "");
+  }
+
+  // c. inputBlob
+  {
+    cv::Mat px(1, 1, CV_8UC3, cv::Scalar(10, 20, 30)); // BGR
+    ModelDescription d;
+    d.rgb = true;
+    d.mean = cv::Vec3d(0, 0, 0);
+    d.std = cv::Vec3d(1 / 255.0, 1 / 255.0, 1 / 255.0);
+    ModelInput nhwc;
+    nhwc.size = cv::Size(1, 1);
+    nhwc.nhwc = true;
+    nhwc.depth = CV_32S;
+    cv::Mat a = inputBlob(px, d, nhwc);
+    report("c NHWC CV_32S 1x1x1x3: 30 20 10",
+           a.dims == 4 && a.size[0] == 1 && a.size[1] == 1 && a.size[2] == 1 && a.size[3] == 3 &&
+               a.depth() == CV_32S && a.ptr<int>()[0] == 30 && a.ptr<int>()[1] == 20 &&
+               a.ptr<int>()[2] == 10,
+           matShapeStr(a));
+    ModelInput nchw;
+    nchw.size = cv::Size(1, 1);
+    cv::Mat b = inputBlob(px, d, nchw);
+    report("c NCHW CV_32F 1x3x1x1: 30 20 10",
+           b.dims == 4 && b.size[0] == 1 && b.size[1] == 3 && b.size[2] == 1 && b.size[3] == 1 &&
+               b.depth() == CV_32F && near(b.ptr<float>()[0], 30) && near(b.ptr<float>()[1], 20) &&
+               near(b.ptr<float>()[2], 10),
+           matShapeStr(b));
+  }
+
+  // d. matchNearest
+  {
+    NearestMatch m = matchNearest({{0, 0}, {1, 1}}, {{1.05f, 1}, {0.05f, 0}, {5, 5}}, 0.2);
+    report("d matches",
+           m.prev_to_cur == std::vector<int>({1, 0}) &&
+               m.cur_to_prev == std::vector<int>({1, 0, -1}),
+           "");
+    m = matchNearest({{0, 0}}, {{0.1f, 0}, {-0.1f, 0}}, 0.2);
+    report("d tie: later current wins", m.prev_to_cur == std::vector<int>({1}), "");
+    m = matchNearest({{0, 0}}, {{0.25f, 0}}, 0.25);
+    report("d distance equal to the radius matches", m.prev_to_cur == std::vector<int>({0}), "");
+    m = matchNearest({}, {{1, 1}, {2, 2}}, 0.2);
+    report("d empty prev: all new", m.cur_to_prev == std::vector<int>({-1, -1}), "");
+  }
+
+  // e. decodeMovenet
+  {
+    const int dims[3] = {1, 2, 56};
+    cv::Mat out(3, dims, CV_32F, cv::Scalar(0));
+    float *r0 = out.ptr<float>();
+    r0[0] = 0.25f; // point 0: y, x, score
+    r0[1] = 0.25f;
+    r0[2] = 0.8f;
+    r0[51] = 0.25f; // ymin, xmin, ymax, xmax, score
+    r0[52] = 0.25f;
+    r0[53] = 0.75f;
+    r0[54] = 0.75f;
+    r0[55] = 0.9f;
+    out.ptr<float>()[56 + 55] = 0.1f;
+    std::vector<std::string> names(17);
+    for (size_t k = 0; k < names.size(); ++k)
+      names[k] = "p" + std::to_string(k);
+    std::string why;
+    report("e output fits", movenetOutputFits(out, 17, why), why);
+    PointSet one = decodeMovenet(out, names, cv::Rect(0, 56, 256, 144), cv::Size(256, 256), 0.2f);
+    report("e one instance at min_score 0.2",
+           one.score.size() == 1 && near(one.score[0], 0.9) && one.x.size() == 17 &&
+               near(one.x[0], 0.25) && near(one.y[0], 1 - 8 / 144.0) &&
+               near(one.point_score[0], 0.8) && one.box.size() == 1 && near(one.box[0][0], 0.5) &&
+               near(one.box[0][1], 0.5) && near(one.box[0][2], 0.5) &&
+               near(one.box[0][3], 128 / 144.0),
+           std::to_string(one.score.size()) + " instances");
+    PointSet two = decodeMovenet(out, names, cv::Rect(0, 56, 256, 144), cv::Size(256, 256), 0.05f);
+    report("e two instances at min_score 0.05", two.score.size() == 2, "");
+    const int bad[3] = {1, 2, 55};
+    cv::Mat narrow(3, bad, CV_32F, cv::Scalar(0));
+    report("e 1x2x55 refused, naming its shape",
+           !movenetOutputFits(narrow, 17, why) && why.find("1x2x55") != std::string::npos, why);
+  }
+
+  // f. InstanceIds
+  {
+    auto make = [](std::vector<cv::Point2f> pts)
+    {
+      PointSet s;
+      s.point_names = {"a"};
+      for (const cv::Point2f &p : pts)
+      {
+        s.x.push_back(p.x);
+        s.y.push_back(p.y);
+        s.point_score.push_back(1);
+        s.score.push_back(1);
+      }
+      return s;
+    };
+    InstanceIds ids;
+    PointSet s1 = make({{0.1f, 0.1f}, {0.9f, 0.9f}});
+    ids.assign(s1, 0.05);
+    PointSet s2 = make({{0.12f, 0.1f}, {0.9f, 0.88f}});
+    ids.assign(s2, 0.05);
+    PointSet s3 = make({{0.9f, 0.9f}, {0.5f, 0.5f}});
+    ids.assign(s3, 0.05);
+    ids.reset();
+    PointSet s4 = make({{0.9f, 0.9f}});
+    ids.assign(s4, 0.05);
+    report("f ids",
+           s1.id == std::vector<int>({0, 1}) && s2.id == std::vector<int>({0, 1}) &&
+               s3.id == std::vector<int>({1, 2}) && s4.id == std::vector<int>({3}),
+           "");
+    // Weighted by point score; all zero scores: the plain mean.
+    auto two_points = [](cv::Point2f a, float sa, cv::Point2f b, float sb)
+    {
+      PointSet s;
+      s.point_names = {"a", "b"};
+      s.x = {a.x, b.x};
+      s.y = {a.y, b.y};
+      s.point_score = {sa, sb};
+      s.score = {1};
+      return s;
+    };
+    InstanceIds w;
+    PointSet w0 = make({{0.1f, 0.1f}});
+    w.assign(w0, 0.05);
+    PointSet w1 = two_points({0.1f, 0.1f}, 1, {0.9f, 0.9f}, 0);
+    w.assign(w1, 0.05);
+    InstanceIds z;
+    PointSet z0 = make({{0.5f, 0.5f}});
+    z.assign(z0, 0.05);
+    PointSet z1 = two_points({0.4f, 0.4f}, 0, {0.6f, 0.6f}, 0);
+    z.assign(z1, 0.05);
+    report("f weighting", w1.id == std::vector<int>({0}) && z1.id == std::vector<int>({0}), "");
+  }
+
+  // g. the cue's events, through CueRunner
+  {
+    auto readList = [](const MapOSC &out, const char *addr)
+    {
+      std::vector<int> v;
+      if (!out.addressExists(addr))
+        return v;
+      const OSCAtomVector &a = out.at(addr);
+      const int n = (int)a.get<float>(0);
+      for (int i = 1; i <= n; ++i)
+        v.push_back((int)a.get<float>(i));
+      return v;
+    };
+    auto scalar = [](const MapOSC &out, const char *addr) -> int
+    { return out.addressExists(addr) ? (int)out.at(addr).get<float>(0) : -99; };
+    SuperColliderManager scm;
+    CueRunner runner(&scm, {"fixtures/points/?.lua"}, "fixtures/points/", "", "", "set-cue-order",
+                     0, 0, {});
+    bool stale = false;
+    runner.setProcessorChangedFn([&stale](const AnalysisData &) { return stale; });
+    MapOSC go;
+    go.addMessage("/cue", 1);
+    runner.oscToLua(go);
+
+    auto frame = [&](std::optional<std::vector<int>> ids)
+    {
+      AnalysisData d;
+      if (ids)
+      {
+        PointSet s;
+        s.name = "p";
+        s.point_names = {"a", "b"};
+        s.id = *ids;
+        s.score.assign(ids->size(), 1.0f);
+        s.box.assign(ids->size(), cv::Vec4f(0, 0, 0, 0));
+        s.x.assign(ids->size() * 2, 0.5f);
+        s.y.assign(ids->size() * 2, 0.5f);
+        s.point_score.assign(ids->size() * 2, 1.0f);
+        d.point_sets.push_back(s);
+      }
+      MapOSC out;
+      runner.frameDataToLua(d, out);
+      return out;
+    };
+    using V = std::vector<int>;
+    MapOSC o = frame(V{0, 1});
+    report("g F1 started 1 2, num 2, err 1, k 2, kerr 1",
+           readList(o, "/started") == V({1, 2}) && scalar(o, "/num") == 2 &&
+               scalar(o, "/err") == 1 && scalar(o, "/k") == 2 && scalar(o, "/kerr") == 1,
+           "");
+    o = frame(V{1, 2});
+    report("g F2 started 2, continued 1, ended 0",
+           readList(o, "/started") == V({2}) && readList(o, "/continued") == V({1}) &&
+               readList(o, "/ended") == V({0}),
+           "");
+    stale = true;
+    o = frame(V{3});
+    stale = false;
+    report("g F3 stale: no output", !o.addressExists("/num"), "");
+    o = frame(V{2});
+    report("g F4 continued 1, ended 1",
+           readList(o, "/continued") == V({1}) && readList(o, "/ended") == V({1}) &&
+               readList(o, "/started").empty(),
+           "");
+    o = frame(V{2});
+    report("g F5 continued 1 only",
+           readList(o, "/continued") == V({1}) && readList(o, "/ended").empty() &&
+               readList(o, "/started").empty(),
+           "");
+    o = frame(V{});
+    report("g F6 empty set: ended 2, num 0",
+           readList(o, "/ended") == V({2}) && scalar(o, "/num") == 0, "");
+    o = frame(std::nullopt);
+    report("g F7 no point sets: num 0, err 0, nothing ended",
+           scalar(o, "/num") == 0 && scalar(o, "/err") == 0 && readList(o, "/ended").empty(), "");
+  }
+
+  // h. the real network, when fetched
+  if (!fs::exists("../models/movenet_multipose_lightning.onnx"))
+    report("h movenet end to end", true, "SKIP (not fetched)");
+  else
+  {
+    std::mutex mu;
+    std::condition_variable cvar;
+    PointSet latest;
+    uint64_t results = 0;
+    CVPipeline eng({"../models"});
+    eng.setMappingCallback(
+        [&](AnalysisData d)
+        {
+          std::lock_guard<std::mutex> lk(mu);
+          latest = d.point_sets.empty() ? PointSet() : d.point_sets[0];
+          ++results;
+          cvar.notify_all();
+        });
+    auto setParam =
+        [&](const std::vector<Parameter> &ps, const char *address, const std::string &value)
+    {
+      for (const Parameter &p : ps)
+        if (p.address == address)
+        {
+          OSCAtomVector av;
+          av.appendValue(value);
+          p.set(av);
+          return;
+        }
+      assert(false);
+    };
+    const auto &models = eng.getPointsModels();
+    report("h a points model movenet, no problem",
+           models.size() == 1 && models[0]->name() == "movenet" && models[0]->problem().empty(),
+           models.empty() ? "none" : models[0]->problem());
+    const std::string before = eng.processNames();
+    setParam(eng.getStrategyParams(), "/cv/process", "movenet");
+    report("h /cv/process \"movenet\" refused", eng.processNames() == before, eng.processNames());
+    setParam(eng.getStrategyParams(), "/cv/models", "basic");
+    report("h /cv/models \"basic\" refused", eng.modelNames() == "none", eng.modelNames());
+    setParam(eng.getStrategyParams(), "/cv/models", "movenet");
+    report("h /cv/models \"movenet\"", eng.modelNames() == "movenet", eng.modelNames());
+    if (!models.empty())
+    {
+      OSCAtomVector zero;
+      zero.appendValue(0.0f);
+      for (const Parameter &p : models[0]->getParameters())
+        if (p.address == "/cv/movenet/min_score")
+          p.set(zero);
+    }
+
+    cv::Mat bgr(48, 64, CV_8UC3);
+    for (int y = 0; y < 48; ++y)
+      for (int x = 0; x < 64; ++x)
+        bgr.at<cv::Vec3b>(y, x) = cv::Vec3b(x * 4, y * 5, (x + y) * 2);
+    auto until = [&](auto pred)
+    {
+      const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (std::chrono::steady_clock::now() < end)
+      {
+        eng.processFrame(bgr.getUMat(cv::ACCESS_READ).clone(), 0, std::chrono::system_clock::now(),
+                         true);
+        std::unique_lock<std::mutex> lk(mu);
+        if (cvar.wait_for(lk, std::chrono::milliseconds(50), [&] { return pred(latest); }))
+          return true;
+      }
+      return false;
+    };
+    const bool have = until([](const PointSet &s) { return !s.id.empty(); });
+    {
+      std::lock_guard<std::mutex> lk(mu);
+      bool fine = have && latest.id.size() == 6 && latest.point_names.size() == 17;
+      for (size_t i = 0; fine && i < latest.id.size(); ++i)
+        fine = latest.id[i] >= 0 && latest.id[i] <= 5;
+      for (size_t i = 0; fine && i < latest.x.size(); ++i)
+        fine = std::isfinite(latest.x[i]) && std::isfinite(latest.y[i]);
+      report("h 6 instances, ids 0-5, 17 points, finite", fine,
+             have ? std::to_string(latest.id.size()) + " instances" : "no result");
+    }
+    setParam(eng.getStrategyParams(), "/cv/models", "none");
+    const bool gone = until([](const PointSet &s) { return s.id.empty(); });
+    report("h /cv/models \"none\": the set empties", gone, "");
+    eng.stop();
+    eng.shutdownWorkers();
+
+    // A "size" the network fixes is refused.
+    if (fs::exists("../models/human_segmentation_pphumanseg_2023mar.onnx"))
+    {
+      const fs::path t = fs::temp_directory_path() / ("cvgl_points_" + std::to_string(getpid()));
+      fs::remove_all(t);
+      fs::create_directories(t);
+      std::error_code ec;
+      fs::create_symlink(fs::absolute("../models/human_segmentation_pphumanseg_2023mar.onnx"),
+                         t / "net.onnx", ec);
+      nlohmann::json j = {{"model", "net.onnx"},
+                          {"color", "rgb"},
+                          {"mean", 0.5},
+                          {"std", 0.5},
+                          {"size", {192, 192}},
+                          {"fit", "stretch"},
+                          {"decoder", {{"kind", "image"}, {"channel", 1}}},
+                          {"source", "file:///x"},
+                          {"sha256", "00"}};
+      std::string err;
+      auto d = parseModelDescription(j, t / "sized.json", err);
+      if (!d || ec)
+        report("h size on a fixed input", false, d ? ec.message() : err);
+      else
+      {
+        ProcessorImageModel proc(*d);
+        report("h size on a fixed input is refused",
+               proc.problem().find("\"size\" is given") != std::string::npos,
+               "problem: " + proc.problem());
+      }
+      fs::remove_all(t);
+    }
+  }
+  return ok;
+}
+
 int main()
 {
   std::cout << "=================================" << std::endl;
@@ -10792,6 +11218,7 @@ int main()
   all_tests_passed &= test_cv_process_list(); // /cv/process: several processors, one result
   all_tests_passed &= test_cv_shutdown(); // shutdownWorkers with frames queued: all measured
   all_tests_passed &= test_model_descriptions(); // described image models: parse, blob, scan, load
+  all_tests_passed &= test_points_models();      // points models: fit, decode, ids, events, movenet
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

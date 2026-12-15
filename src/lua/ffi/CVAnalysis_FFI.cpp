@@ -2,6 +2,7 @@
 #include "cv/AnalysisData.hpp"
 #include "lua.hpp"
 #include <iostream>
+#include <string>
 
 static const AnalysisData* check_analysis_data(lua_State* L, int index = 1) {
     void* userdata = luaL_checkudata(L, index, "cvgl.AnalysisData");
@@ -200,6 +201,136 @@ static int l_analysis_contour_points(lua_State* L) {
     return 1;
 }
 
+// --- Point sets (docs/ml-models-plan.md R2, R9). The set is argument 2 by name; instance and point
+// indices are 1-based. ---
+
+static std::string known_sets(const AnalysisData* data) {
+    std::string known;
+    for (const PointSet& set : data->point_sets)
+        known += (known.empty() ? "" : ", ") + set.name;
+    return known;
+}
+
+// The set named by argument 2: nullptr when `data` is null or has no point sets at all (no CV ran:
+// reads as empty); a Lua error when it has some and not this one.
+static const PointSet* check_point_set(lua_State* L, const AnalysisData* data) {
+    const char* name = luaL_checkstring(L, 2);
+    if (!data || data->point_sets.empty())
+        return nullptr;
+    for (const PointSet& set : data->point_sets)
+        if (set.name == name)
+            return &set;
+    {
+        const std::string known = known_sets(data);
+        lua_pushfstring(L, "analysis: no point set \"%s\". Known: %s", name, known.c_str());
+    }
+    lua_error(L); // does not return
+    return nullptr;
+}
+
+static int l_analysis_num_instances(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    lua_pushinteger(L, set ? (lua_Integer)set->id.size() : 0);
+    return 1;
+}
+
+static int l_analysis_num_points(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    lua_pushinteger(L, set ? (lua_Integer)set->point_names.size() : 0);
+    return 1;
+}
+
+static int l_analysis_point_index(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const char* name = luaL_checkstring(L, 3);
+    if (!set) {
+        lua_pushnil(L);
+        return 1;
+    }
+    for (size_t k = 0; k < set->point_names.size(); ++k) {
+        if (set->point_names[k] == name) {
+            lua_pushinteger(L, (lua_Integer)k + 1);
+            return 1;
+        }
+    }
+    {
+        std::string known;
+        for (const std::string& n : set->point_names)
+            known += (known.empty() ? "" : ", ") + n;
+        lua_pushfstring(L, "analysis: %s has no point \"%s\". Known: %s", set->name.c_str(),
+                        name, known.c_str());
+    }
+    return lua_error(L);
+}
+
+// point_x/point_y/point_score(set, i, k): 0 out of range.
+static int point_value(lua_State* L, std::vector<float> PointSet::*field) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const lua_Integer i = luaL_checkinteger(L, 3) - 1;
+    const lua_Integer k = luaL_checkinteger(L, 4) - 1;
+    double v = 0;
+    if (set && i >= 0 && (size_t)i < set->id.size() && k >= 0 &&
+        (size_t)k < set->point_names.size())
+        v = (set->*field)[(size_t)i * set->point_names.size() + (size_t)k];
+    lua_pushnumber(L, v);
+    return 1;
+}
+
+static int l_analysis_instance_id(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const lua_Integer i = luaL_checkinteger(L, 3) - 1;
+    lua_pushinteger(L, set && i >= 0 && (size_t)i < set->id.size() ? set->id[i] : -1);
+    return 1;
+}
+
+static int l_analysis_instance_score(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const lua_Integer i = luaL_checkinteger(L, 3) - 1;
+    lua_pushnumber(L, set && i >= 0 && (size_t)i < set->score.size() ? set->score[i] : 0.0);
+    return 1;
+}
+
+static int l_analysis_box(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const lua_Integer i = luaL_checkinteger(L, 3) - 1;
+    const bool ok = set && i >= 0 && (size_t)i < set->box.size();
+    for (int c = 0; c < 4; ++c)
+        lua_pushnumber(L, ok ? set->box[i][c] : 0.0);
+    return 4;
+}
+
+// instances_started / instances_continued: a table of 1-based indices; instances_ended: ids.
+static int instance_list(lua_State* L, std::vector<int32_t> PointSet::*field) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    lua_newtable(L);
+    if (set)
+        for (size_t n = 0; n < (set->*field).size(); ++n) {
+            lua_pushinteger(L, (set->*field)[n] + 1);
+            lua_rawseti(L, -2, n + 1);
+        }
+    return 1;
+}
+
+static int l_analysis_instances_ended(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    lua_newtable(L);
+    if (set)
+        for (size_t n = 0; n < set->ended_id.size(); ++n) {
+            lua_pushinteger(L, set->ended_id[n]);
+            lua_rawseti(L, -2, n + 1);
+        }
+    return 1;
+}
+
 static MapOSC* get_maposc_from_lua(lua_State* L, int index) {
     void* userdata = luaL_checkudata(L, index, "cvgl.MapOSC");
     return *static_cast<MapOSC**>(userdata);
@@ -218,6 +349,23 @@ static int l_analysis_populate_bundle(lua_State* L) {
 static const struct luaL_Reg analysis_methods[] = {
     { "populate_bundle", l_analysis_populate_bundle },
     { "contour_points", l_analysis_contour_points },
+
+    // Point sets (points models)
+    { "num_instances", l_analysis_num_instances },
+    { "num_points", l_analysis_num_points },
+    { "point_index", l_analysis_point_index },
+    { "point_x", [](lua_State* L) -> int { return point_value(L, &PointSet::x); }},
+    { "point_y", [](lua_State* L) -> int { return point_value(L, &PointSet::y); }},
+    { "point_score", [](lua_State* L) -> int { return point_value(L, &PointSet::point_score); }},
+    { "instance_id", l_analysis_instance_id },
+    { "instance_score", l_analysis_instance_score },
+    { "box", l_analysis_box },
+    { "instances_started",
+      [](lua_State* L) -> int { return instance_list(L, &PointSet::started_idx); }},
+    { "instances_continued",
+      [](lua_State* L) -> int { return instance_list(L, &PointSet::continued_idx); }},
+    { "instances_ended", l_analysis_instances_ended },
+
     { "num_contours", l_analysis_num_contours },
     { "frame_time", l_analysis_frame_time },
     { "frame_interval", l_analysis_frame_interval },

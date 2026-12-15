@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cv/models/ModelDescription.hpp"
+#include "cv/models/ModelInput.hpp"
 #include "cv/models/ModelRunner.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "params/ParameterHelpers.hpp"
@@ -44,12 +45,12 @@ public:
 private:
   AnalysisInput analysisInput() override;
 
-  // The load callback fills m_problem and m_blob while m_runner is constructed; no path setting
+  // The load callback fills m_problem and m_input while m_runner is constructed; no path setting
   // is offered, so the network never reloads and they are read-only after that. Camera thread
   // only, except m_threshold, which OSC sets.
   ModelDescription m_desc;
   std::string m_problem = "the network did not load";
-  cv::dnn::Image2BlobParams m_blob;
+  ModelInput m_input;
   std::atomic<int> m_threshold{128};
   cv::UMat m_mask, m_threshold_output;
   std::chrono::steady_clock::time_point m_last_warn{};

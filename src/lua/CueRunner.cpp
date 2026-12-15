@@ -638,6 +638,7 @@ void CueRunner::frameDataToLua(AnalysisData &data, MapOSC &output)
 
   // Before the cache, so timer/osc ticks see the same lists as the frame tick.
   closeOpenContours(data);
+  deriveInstanceEvents(data);
 
   // The latest analysis, for the ticks that are not a frame (lock-free read).
   std::atomic_store(&m_cachedAnalysisData, std::make_shared<const AnalysisData>(data));
@@ -668,6 +669,24 @@ void CueRunner::closeOpenContours(AnalysisData &data)
     if (i >= 0 && (size_t)i < data.id.size())
       m_openContourIds.insert(data.id[i]);
   m_nTrackingRestartsSeen = data.n_tracking_restarts;
+}
+
+void CueRunner::deriveInstanceEvents(AnalysisData &data)
+{
+  for (PointSet &set : data.point_sets)
+  {
+    std::set<int> &seen = m_seenInstanceIds[set.name];
+    set.started_idx.clear();
+    set.continued_idx.clear();
+    set.ended_id.clear();
+    for (size_t i = 0; i < set.id.size(); ++i)
+      (seen.count(set.id[i]) ? set.continued_idx : set.started_idx).push_back((int32_t)i);
+    const std::set<int> now(set.id.begin(), set.id.end());
+    for (int id : seen) // a std::set: ascending
+      if (!now.count(id))
+        set.ended_id.push_back(id);
+    seen = now;
+  }
 }
 
 MapOSC CueRunner::runTick(const MapOSC &event, const AnalysisData &data, const char *source)

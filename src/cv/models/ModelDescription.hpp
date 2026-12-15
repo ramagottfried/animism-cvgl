@@ -13,12 +13,21 @@
 // but only the fetch script reads them, so they are not kept.
 struct ModelDescription
 {
-  std::string name;    // the file stem: /cv/process key, /cv/<name>/ prefix, layer name
-  std::string file;    // the description's path, for messages
-  std::string model;   // absolute path of the network file: the description's folder / "model"
-  bool rgb = true;     // "color": "rgb" (true) or "bgr"
-  cv::Vec3d mean, std; // 0-1 units, in the network's channel order (as published)
-  int channel = 0;     // decoder.channel
+  enum class Kind
+  {
+    Image,
+    Movenet
+  };
+  std::string name;        // the file stem: /cv/process key, /cv/<name>/ prefix, layer name
+  std::string file;        // the description's path, for messages
+  std::string model;       // absolute path of the network file: the description's folder / "model"
+  Kind kind = Kind::Image; // decoder.kind
+  bool rgb = true;         // "color": "rgb" (true) or "bgr"
+  cv::Vec3d mean, std;     // 0-1 units, in the network's channel order (as published)
+  bool pad = false;        // "fit": "pad" (true) or "stretch"
+  std::optional<cv::Size> size;    // "size": [W, H]; only for a network whose input size is free
+  int channel = 0;                 // decoder.channel (image)
+  std::vector<std::string> points; // decoder.points (movenet)
 };
 
 // Every key is required, there are no defaults, and an unknown key is refused. On a refusal:

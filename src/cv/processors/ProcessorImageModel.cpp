@@ -1,27 +1,11 @@
 #include "cv/processors/ProcessorImageModel.hpp"
+#include "cv/models/ModelInput.hpp"
 #include <iostream>
 #include <opencv2/core/check.hpp>
 #include <opencv2/imgproc.hpp>
-#include <sstream>
 
 namespace
 {
-std::string shapeStr(const cv::MatShape &s)
-{
-  std::ostringstream o;
-  for (size_t i = 0; i < s.size(); ++i)
-    o << (i ? "x" : "") << s[i];
-  return o.str();
-}
-
-std::string matShapeStr(const cv::Mat &m)
-{
-  std::ostringstream o;
-  for (int i = 0; i < m.dims; ++i)
-    o << (i ? "x" : "") << m.size[i];
-  return o.str();
-}
-
 // 1xCxHxW float, else why not.
 bool outputFits(const cv::Mat &out, std::string &why)
 {
@@ -40,49 +24,20 @@ ProcessorImageModel::ProcessorImageModel(ModelDescription d)
                {
                  try
                  {
-                   cv::Ptr<cv::dnn::Graph> graph = net.getMainGraph();
-                   if (!graph || graph->inputs().size() != 1)
+                   std::string why;
+                   const std::optional<ModelInput> in = readModelInput(net, m_desc, why);
+                   if (!in)
                    {
-                     m_problem = "has " + std::to_string(graph ? graph->inputs().size() : 0) +
-                                 " inputs; an image model takes one";
+                     m_problem = why;
                      return;
                    }
-                   const cv::dnn::ArgData &a = net.argData(graph->inputs()[0]);
-                   const cv::MatShape &s = a.shape;
-                   if (!(s.size() == 4 && s[0] == 1 && s[1] == 3 && s[2] > 0 && s[3] > 0))
-                   {
-                     const bool nhwc = s.size() == 4 && s[3] == 3;
-                     bool unsized = false;
-                     for (size_t i = 0; i < s.size(); ++i)
-                       if (s[i] <= 0)
-                         unsized = true;
-                     if (nhwc)
-                       m_problem = "input is NHWC " + shapeStr(s) + "; not handled yet";
-                     else if (unsized)
-                       m_problem = "input " + shapeStr(s) + " has no fixed size";
-                     else
-                       m_problem = "input is " + shapeStr(s) + "; an image model takes 1x3xHxW";
-                     return;
-                   }
-                   if (CV_MAT_DEPTH(a.type) != CV_32F)
-                   {
-                     m_problem = "input type is " +
-                                 (a.type < 0 ? std::string("?") : cv::typeToString(a.type)) +
-                                 "; only CV_32F is handled";
-                     return;
-                   }
-                   const int H = s[2], W = s[3];
-
-                   const int dims[4] = {1, 3, H, W};
-                   cv::Mat zero(4, dims, CV_32F, cv::Scalar(0));
-                   net.setInput(zero);
+                   net.setInput(zeroBlob(*in));
                    cv::Mat out;
                    if (!m_runner.forward(net, "", out))
                    {
                      m_problem = "the test forward pass failed";
                      return;
                    }
-                   std::string why;
                    if (!outputFits(out, why))
                    {
                      m_problem = why;
@@ -95,7 +50,7 @@ ProcessorImageModel::ProcessorImageModel(ModelDescription d)
                                  " channels";
                      return;
                    }
-                   m_blob = imageBlobParams(m_desc, cv::Size(W, H));
+                   m_input = *in;
                    m_problem.clear();
                  }
                  catch (const cv::Exception &e)
@@ -128,8 +83,8 @@ void ProcessorImageModel::process(const cv::UMat &input, cv::UMat &output)
           warn("input is not an 8-bit BGR image");
           return;
         }
-        cv::Mat blob = cv::dnn::blobFromImageWithParams(input, m_blob);
-        net.setInput(blob);
+        const cv::Mat fitted = fitImage(input, m_desc.pad, m_input.size);
+        net.setInput(inputBlob(fitted, m_desc, m_input));
         cv::Mat out;
         if (!m_runner.forward(net, "", out))
           return;
@@ -147,6 +102,9 @@ void ProcessorImageModel::process(const cv::UMat &input, cv::UMat &output)
         }
         const int H = out.size[2], W = out.size[3];
         cv::Mat plane(H, W, CV_32F, out.ptr<float>() + (size_t)m_desc.channel * H * W);
+        if (m_desc.pad)
+          plane = plane(outputContent(fitContent(true, input.size(), m_input.size), m_input.size,
+                                      cv::Size(W, H)));
         cv::Mat plane8;
         plane.convertTo(plane8, CV_8U, 255.0); // saturates
         cv::resize(plane8, m_mask, input.size(), 0, 0, cv::INTER_LINEAR);

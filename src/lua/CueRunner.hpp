@@ -322,5 +322,11 @@ private:
   std::set<int> m_openContourIds;
   // n_tracking_restarts of the last frame the cue ran; 0 = none yet. Guarded by m_luaLock.
   uint64_t m_nTrackingRestartsSeen = 0;
+  // Fills each point set's started / continued / ended lists against the ids the cue last saw in
+  // that set; under m_luaLock, frames the cue runs only.
+  void deriveInstanceEvents(AnalysisData &data);
+  // The ids of each point set in the last frame the cue ran; describes the instance stream, so
+  // it survives cue changes and hot reloads. Guarded by m_luaLock.
+  std::map<std::string, std::set<int>> m_seenInstanceIds;
   std::function<bool(const AnalysisData &)> m_processorChangedFn;
 };

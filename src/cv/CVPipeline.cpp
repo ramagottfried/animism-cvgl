@@ -69,14 +69,31 @@ CVPipeline::CVPipeline(const std::vector<std::string> &model_folders)
           (not_fetched.empty() ? "" : ", ") + std::filesystem::path(d.model).filename().string();
       continue;
     }
-    auto proc = std::make_unique<ProcessorImageModel>(d);
-    if (!proc->problem().empty())
+    auto refuse = [&](const std::string& problem)
     {
-      std::cerr << "\033[1;31m[CVPipeline] " << d.file << ": " << proc->problem()
-                << "; not loaded\033[0m" << std::endl;
-      continue;
+      std::cerr << "\033[1;31m[CVPipeline] " << d.file << ": " << problem << "; not loaded\033[0m"
+                << std::endl;
+    };
+    if (d.kind == ModelDescription::Kind::Movenet)
+    {
+      auto model = std::make_unique<PointsModel>(d);
+      if (!model->problem().empty())
+      {
+        refuse(model->problem());
+        continue;
+      }
+      m_points_models.push_back(std::move(model));
     }
-    add(d.name, std::move(proc));
+    else
+    {
+      auto proc = std::make_unique<ProcessorImageModel>(d);
+      if (!proc->problem().empty())
+      {
+        refuse(proc->problem());
+        continue;
+      }
+      add(d.name, std::move(proc));
+    }
     loaded += (loaded.empty() ? "" : ", ") + d.name;
   }
   if (!not_fetched.empty())
@@ -95,14 +112,79 @@ std::vector<Parameter> CVPipeline::getStrategyParams()
 {
   std::vector<std::string> choices{"none"};
   choices.insert(choices.end(), m_processor_keys.begin(), m_processor_keys.end());
+  std::vector<std::string> model_choices{"none"};
+  for (const auto &m : m_points_models) model_choices.push_back(m->name());
   return {
     param::Choice("/cv/process",
         "The CV processors to run, by name, separated by spaces: the first finds the contours, "
         "every one's layers are measured over them. \"none\" runs nothing (passthrough).",
         std::move(choices),
         [this]() { return processNames(); },
-        [this](const std::string &names) { setProcess(names); })
+        [this](const std::string &names) { setProcess(names); }),
+    param::Choice("/cv/models",
+        "The points models to run, by name, separated by spaces (models/<name>.json of a points "
+        "kind). \"none\" runs none.",
+        std::move(model_choices),
+        [this]() { return modelNames(); },
+        [this](const std::string &names) { setModels(names); })
   };
+}
+
+std::string CVPipeline::modelNames() const
+{
+  std::lock_guard<std::mutex> lock(m_select_lock);
+  std::string names;
+  for (const auto &m : m_points_models)
+  {
+    if (!m->selected()) continue;
+    if (!names.empty()) names += ' ';
+    names += m->name();
+  }
+  return names.empty() ? "none" : names;
+}
+
+void CVPipeline::setModels(const std::string &names)
+{
+  auto refuse = [&](const std::string &why)
+  {
+    std::cerr << "\033[1;31m[CVPipeline] /cv/models \"" << names << "\": " << why << "\033[0m"
+              << std::endl;
+  };
+
+  std::set<std::string> listed;
+  bool none = false;
+  std::istringstream words(names);
+  std::string key;
+  while (words >> key)
+  {
+    if (key == "none")
+    {
+      none = true;
+      continue;
+    }
+    if (std::find(m_processor_keys.begin(), m_processor_keys.end(), key) != m_processor_keys.end())
+    {
+      refuse("\"" + key + "\" is an image processor: /cv/process");
+      return;
+    }
+    const bool known = std::any_of(m_points_models.begin(), m_points_models.end(),
+                                   [&](const auto &m) { return m->name() == key; });
+    if (!known)
+    {
+      std::string all = "none";
+      for (const auto &m : m_points_models) all += ", " + m->name();
+      refuse("no points model \"" + key + "\". Known: " + all);
+      return;
+    }
+    listed.insert(key);
+  }
+  if (none && !listed.empty())
+  {
+    refuse("\"none\" runs nothing, so it cannot be listed with others");
+    return;
+  }
+  std::lock_guard<std::mutex> lock(m_select_lock);
+  for (const auto &m : m_points_models) m->setSelected(listed.count(m->name()) > 0);
 }
 
 bool CVPipeline::isRunning(const ICVProcessor *proc) const
@@ -151,6 +233,12 @@ void CVPipeline::setProcess(const std::string &names)
       if (m_processor_keys[i] == key) proc = m_processors[i].get();
     if (!proc)
     {
+      if (std::any_of(m_points_models.begin(), m_points_models.end(),
+                      [&](const auto &m) { return m->name() == key; }))
+      {
+        refuse("\"" + key + "\" is a points model: /cv/models");
+        return;
+      }
       std::string known = "none";
       for (const auto &k : m_processor_keys) known += ", " + k;
       refuse("no processor \"" + key + "\". Known: " + known);
@@ -318,6 +406,7 @@ void CVPipeline::runTracking(AnalysisData &data)
     if (m_shutting_down) return;
     m_contours.measureShapes(data);
     m_contours.track(data);
+    for (const auto &m : m_points_models) data.point_sets.push_back(m->latest());
     if (m_mapping_callback) m_mapping_callback(std::move(data));
 }
 
@@ -341,6 +430,7 @@ std::vector<Parameter> CVPipeline::getParameters()
 
 void CVPipeline::stop() {
     m_shutting_down = true;
+    for (const auto &m : m_points_models) m->stop();
 }
 
 bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
@@ -378,6 +468,9 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
     std::lock_guard<std::mutex> wl(m_textures_in_use_lock);
     in_use = m_textures_in_use;
   }
+  if (!m_shutting_down && !frame.empty())
+    for (const auto &m : m_points_models) m->offer(frame);
+
   CvTexMap textures = CVPipeline::preprocess(frame, running, in_use);
 
   // Taken under the CV lock so the analysis frame matches the analysis input.
@@ -402,6 +495,7 @@ bool CVPipeline::processFrame(cv::UMat frame, int camera_id,
 void CVPipeline::shutdownWorkers()
 {
   // The destructor joins the analysis threads. The contour pool is idle by then.
+  for (const auto &m : m_points_models) m->stop();
   m_thread_pool.reset();
 }
 

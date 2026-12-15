@@ -5,7 +5,10 @@ Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 20
 2026-12-15 (R7, R8, implementation decisions at the end of R8) and built 2026-12-15
 (`ProcessorImageModel`, `models/selfie.json`, `models/pphumanseg.json`, `scripts/fetch_models.py`;
 notes as built at the end of R8), run on a camera in lua_core 2026-12-15 (both test cues work).
-Step 3 designed in chat 2026-12-15 (R9; worker spec `.claude/ml-step3-spec.md`), not built. Step 4
+Step 3 designed in chat 2026-12-15 (R9; worker spec `.claude/ml-step3-spec.md`) and built
+2026-12-15 (`PointsModel`, `/cv/models`, `models/movenet.json`, the point-set Lua methods; notes as
+built at the end of R9), run on a camera in lua_core 2026-12-15 (the skeleton follows the
+person; head, torso and arms drawn). Step 4
 not started. Each model gets a manual test cue in `proj/ml-dev/`. The items under Open were not
 discussed unless they say so.
 
@@ -187,7 +190,8 @@ because their output feeds contour finding in the same frame.
   - Every field is required, with no defaults, and an unknown key is refused at boot: a wrong
     guess gives a plausible mask, not an error.
 - **Added only when a model needs one** (each would have a single value in use now): `fit`
-  (both step-2 models were probed stretched, masks in register), an output name (both have one
+  (both step-2 models were probed stretched, masks in register; R9 added it, required, with an
+  optional `size`, when MoveNet needed `pad`), an output name (both have one
   output), a value range (both give 0-1 probabilities; a depth model will need one), class names
   (the multiclass model does not load).
 - **Network files are not committed.** Descriptions are. Network files are gitignored and fetched
@@ -338,6 +342,22 @@ Settled while writing the spec, not discussed in chat:
   is probably the performer's right wrist.
 - Source pinned to revision `8506174d`; the file's sha256 is Hugging Face's LFS hash and matched a
   download (2026-12-15).
+
+As built, 2026-12-15 (details the spec left open, settled while auditing):
+
+- `fitContent` compares in integers rather than computing `int(w * s)`, so an exact fit stays exact
+  (1920x1080 into 256x256 is 256x144).
+- `test_osc_namespace_cv`'s reset check skips `/cv/models`: its pipeline loads no points model, so
+  `none` is the only choice and the setting cannot be moved to test a reset.
+- `ContourSet::track` through `matchNearest` claims a current contour once per frame even when the
+  previous contour matching it had no id (more than 2048 contours); before, a later previous
+  contour could claim it again. Otherwise unchanged (both tracking tests pass untouched).
+- Measured with the network fetched (test h): MoveNet loads and passes the boot checks, gives 6
+  instances (ids 0-5, 17 points, all finite) at `min_score` 0 on a 64x48 frame, and `/cv/models
+  "none"` empties the set.
+- The test cue's skeleton is one path, out and back along each limb; `line_extrude.vs` averaged
+  the two directions at each corner, which is zero at a reversal (undefined in GLSL). It now takes
+  the incoming direction there.
 
 ## Order
 
