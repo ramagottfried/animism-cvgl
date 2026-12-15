@@ -1,9 +1,10 @@
 # ML models in the CV pipeline (plan)
 
 Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 2026-12-14
-(`src/cv/models/ModelRunner`); load check done (results under Order); steps 2-4 not started.
-Each model gets a manual test cue in `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The
-items under Open were not discussed.
+(`src/cv/models/ModelRunner`); load check done (results under Order). Step 2 designed in chat
+2026-12-15 (R7, R8), not built; steps 3-4 not started. Each model gets a manual test cue in
+`proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open were not discussed
+unless they say so.
 
 ## Scope (chat, 2026-12-14)
 
@@ -85,9 +86,9 @@ The runner picks the importer by extension (`readNetFromONNX` / `readNetFromTFLi
 MediaPipe's own files are used as published, with no conversion step (agreed in chat
 2026-12-14, after the load check: face mesh exists only as `.tflite`).
 
-Beside `pose.onnx`, a `pose.json` (format open) gives:
+A description file (`pose.json`, format in R7) names the network file and gives:
 
-- input: size, layout (NCHW / NHWC), colour order, scale or mean/std
+- input: colour order and mean/std (size, layout and element type are read from the network, R7)
 - decoder: which one, and its settings
 - point names, for `point_index`
 
@@ -132,6 +133,78 @@ Processors run on the camera thread inside `m_process_lock` (`CVPipeline::proces
 thread, at their own rate, newest frame wins (as `NewestGate` does for tracking). Each result is
 joined to the newest analysis frame. Image-model processors stay on the camera thread for now,
 because their output feeds contour finding in the same frame.
+
+### R7. Description files and where models live (chat, 2026-12-15)
+
+- **One JSON file per model; its file stem is the model's name.** `models/selfie.json` is
+  selected by `/cv/process "basic selfie"` (an image model; a points or box model will go in
+  `/cv/models`, by its decoder kind). Its settings are under `/cv/<name>/...`. Names follow the
+  user-operation rule (`[a-z0-9_]+`, not starting with `_`) and may not be a built-in processor
+  key (`basic`, `canny`, ...). JSON because `nlohmann/json` is vendored, and `config.json` and the
+  ISF operation headers are JSON.
+- **`paths.models`** is a list of folders resolved like `paths.shaders`
+  (`ConfigLoader::rebasePath`), default `["models/"]`. The first listed folder wins a name, as for
+  operations. Descriptions are found once at boot, so a new or changed description needs a
+  restart (parameters are collected once at startup). `CVPipeline` takes the folders as a
+  constructor argument; with none (the tests' `CVPipeline eng;`) there are no described models.
+- **Every described network loads at boot**, so a wrong description, or a file that will not
+  load, shows up at startup and not when a cue selects it mid-show. Cost: each is loaded whether
+  used or not (a few MB and a few ms each).
+- **The description names its network file**, relative to the description's folder:
+  `"model": "selfie_segmenter.tflite"`. Not a same-stem rule, because R5's two-stage kind names
+  two networks.
+- **A described model has no `/cv/<name>/path` setting.** The description and the network are
+  one unit: swapping the network keeps a preparation written for another file. The holder does
+  not offer `ModelRunner::pathParameter()`; `texturesynthesis` keeps its own.
+- **What the network says is not restated.** Input size, layout (NCHW / NHWC) and element type
+  are read from the loaded network: `net.getMainGraph()->inputs()`, then `net.argData(arg)` for
+  `shape` and `type` (OpenCV 5.1). For a `.tflite` file that is the importer's NCHW view, which is
+  what has to be fed (load check). A network with free H/W (MoveNet) will need a `size` field,
+  in step 3. Preparing the input is `cv::dnn::Image2BlobParams` (per-channel scale and mean, RGB
+  swap, layout, padding mode).
+- **Fields, step 2:**
+  ```json
+  {
+    "model": "selfie_segmenter.tflite",
+    "color": "rgb",
+    "mean": 0.0,
+    "std": 1.0,
+    "decoder": { "kind": "image", "channel": 0 },
+    "source": "https://storage.googleapis.com/mediapipe-models/...",
+    "sha256": "..."
+  }
+  ```
+  - `color`: `"rgb"` or `"bgr"`; camera frames are BGR.
+  - `mean`, `std`: a number or three, in **0-1 units**: input = (pixel / 255 - mean) / std. A
+    model card's numbers are copied as published (ImageNet 0.485 / 0.229, PaddleSeg 0.5 / 0.5,
+    MediaPipe's "[0, 1]" is 0 / 1). Cost: MoveNet's raw 0-255 integer input is `std: 0.00392`.
+  - `decoder.kind`: `"image"` (step 2). `decoder.channel`: the output channel that is the mask.
+  - `source`, `sha256`: read by the fetch script; the engine accepts them and does not use them.
+  - Every field is required, with no defaults, and an unknown key is refused at boot: a wrong
+    guess gives a plausible mask, not an error.
+- **Added only when a model needs one** (each would have a single value in use now): `fit`
+  (both step-2 models were probed stretched, masks in register), an output name (both have one
+  output), a value range (both give 0-1 probabilities; a depth model will need one), class names
+  (the multiclass model does not load).
+- **Network files are not committed.** Descriptions are. Network files are gitignored and fetched
+  by a Python script in `scripts/` that reads `source` and `sha256` from each description, so one
+  record per model holds where it came from. Each model's licence is checked before its
+  description is committed.
+
+### R8. Step 2: segmentation as an image processor (chat, 2026-12-15)
+
+- One processor class (name open), made once per description of kind `image`.
+- Two models: MediaPipe `selfie_segmenter.tflite` (mean 0, std 1, channel 0) and opencv_zoo
+  PP-HumanSeg `human_segmentation_pphumanseg_2023mar.onnx` (mean 0.5, std 0.5, channel 1). They
+  differ in importer, normalisation and output channel, so together they test the format where
+  one model could not. One test cue each in `proj/ml-dev/`.
+- The mask, resized to the frame, is an 8-bit soft (0-255) stat layer named after the model:
+  beside `basic`, `analysis:layer_stat_mean("selfie", i)` is how much of contour i is person.
+- First in `/cv/process`, its contour image is the mask thresholded at `/cv/<name>/threshold`
+  (0-255, default 128), its one setting. It then publishes as any first processor does: the
+  threshold image as `cv_mask`, and the soft mask as `cv_display` (raised in chat 2026-12-15 as
+  enough to see it work; not otherwise discussed).
+- Runs on the camera thread (R6).
 
 ## Order
 
@@ -181,12 +254,18 @@ ONNX person detector, the same network as `pose_detector.tflite`. YOLO-pose was 
 
 ## Open
 
-- **Where description files and models live.** A `paths.models` list resolved like
-  `paths.shaders` (repo `models/` plus a project's own folder) is the obvious shape. Not
-  discussed.
-- **Model files in a public repo.** `models/mobilenet_v3_features.onnx` (11 MB) is committed
-  directly. Several more models make the repo heavy. Options: a fetch script, Git LFS, or keep
-  committing. Licences differ per model (MediaPipe is Apache-2.0; check each opencv_zoo entry).
+- **`models/mobilenet_v3_features.onnx` (11 MB) stays committed** for now (recommended
+  2026-12-15, not decided). It has no source URL to fetch from (`scripts/export_mobilenet.py`
+  makes it from torchvision), and its processor is C++ with no description file, which is where
+  the fetch script reads.
+- **The texture experiment.** `texturesynthesis` is an experiment toward segmentation by
+  texture, not yet doing what it is for (chat 2026-12-15); to be continued later. Its input
+  preparation feeds MobileNetV3 a BGR frame scaled 1/255 (`swapRB=false`, no mean/std), while the
+  exported features graph has no normalisation in it and torchvision's weights expect RGB with
+  ImageNet mean/std. Revisit when it resumes.
+- **Textures from a processor that is not first** (a matte while `basic` finds the contours).
+  Only the first running processor publishes textures (`CVPipeline::preprocess`). Useful for
+  visualisation and mattes; deferred in chat 2026-12-15, not needed for step 2.
 - **Latency.** A model result can be a frame or more older than the analysis frame it is joined
   to. Whether a cue needs that age (`analysis:points_time(set)`, say) depends on whether any cue
   would use it. Not added until one would.
@@ -211,3 +290,19 @@ Each is the alternative given in its section, with its cost there.
 - Converting `.tflite` models to ONNX offline with `tf2onnx` (R3): a Python step per model, and
   the converted file can behave differently from the published one.
 - ONNX Runtime as the first runtime (R4). A later addition behind the runner, not a rejection.
+
+Chat, 2026-12-15 (R7):
+
+- Description files as Lua tables: the CV pipeline is C++ with no Lua state of its own, and would
+  need one to read a data file. YAML or TOML: a new dependency for a few fields.
+- Input size, layout and element type in the description: the network says them, and a second
+  copy can disagree with the file.
+- `mean` / `std` in 0-255 units (what `blobFromImage` takes): every model card's numbers would be
+  multiplied by 255 by hand.
+- A `/cv/<name>/path` setting on a described model: a network swapped in without its description
+  keeps a preparation written for another file.
+- A network file sharing its description's stem: R5's two-stage kind names two networks.
+- Loading a described network on first selection: a failure would show mid-show, not at boot.
+- Committing network files: the landmark and depth models add tens of MB, kept forever in
+  history. Git LFS: every clone needs git-lfs installed, and GitHub's LFS bandwidth quota applies
+  to a public repo's clones.
