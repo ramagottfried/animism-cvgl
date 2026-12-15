@@ -6,6 +6,14 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-14 — a model path may name a `.tflite` file
+
+`ModelRunner` picks the importer by extension: `.tflite` loads with OpenCV's
+`readNetFromTFLite`, anything else with `readNetFromONNX` as before. MediaPipe publishes its
+models (face mesh among them) only as `.tflite`; the load check in `docs/ml-models-plan.md`
+lists which candidate files load and run under OpenCV 5.1. Applies to every `<prefix>/path`
+setting, `/cv/texturesynthesis/path` today.
+
 ## 2026-12-14 — ONNX models run through `ModelRunner`
 
 Step 1 of `docs/ml-models-plan.md`. `ProcessorTextureSynthesis`'s network handling moved into

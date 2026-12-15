@@ -11,10 +11,10 @@
 
 /**
  * @class ModelRunner
- * @brief Runs one ONNX network for whoever holds it (a processor today; a points model later,
- * docs/ml-models-plan.md R1). Owns the network and its lock, the "<prefix>/path" setting and its
- * deferred reload, and the loaded model's output names. What goes into the network and what is
- * made of its output is the holder's.
+ * @brief Runs one network (.onnx or .tflite, by extension) for whoever holds it (a processor
+ * today; a points model later, docs/ml-models-plan.md R1). Owns the network and its lock, the
+ * "<prefix>/path" setting and its deferred reload, and the loaded model's output names. What goes
+ * into the network and what is made of its output is the holder's.
  *
  * Threads: the path setting may be set and read on any thread; the load happens on the thread
  * that calls tryRun (or in the constructor). tryRun is called from one thread at a time.

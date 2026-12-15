@@ -271,7 +271,7 @@ dropping it until the new processor's first result, and `CueRunner` skips such a
 `ModelRunner` (`src/cv/models/`), which owns the network and its lock, the `<prefix>/path` setting
 and its reload (on the camera thread, at the next frame), and the output names `forward` takes; the processor owns
 what goes in and what is made of the output. The default model path is relative, resolved against
-`$ANIMISM_ROOT`.
+`$ANIMISM_ROOT`. A `.tflite` path loads with OpenCV's TFLite importer, any other with its ONNX one.
 
 ---
 

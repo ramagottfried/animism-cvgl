@@ -30,7 +30,9 @@ void ModelRunner::load(const std::string &path)
       std::cerr << "\033[1;31m[" << m_tag << "] Error: Empty model path!\033[0m" << std::endl;
       return;
     }
-    m_net = cv::dnn::readNetFromONNX(path);
+    // The importer follows the extension: MediaPipe publishes .tflite, most others .onnx.
+    const bool tflite = path.size() >= 7 && path.compare(path.size() - 7, 7, ".tflite") == 0;
+    m_net = tflite ? cv::dnn::readNetFromTFLite(path) : cv::dnn::readNetFromONNX(path);
     m_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
     m_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU); // Or OPENCL if available/stable
 
@@ -62,7 +64,7 @@ void ModelRunner::load(const std::string &path)
 Parameter ModelRunner::pathParameter()
 {
   return param::String(
-      m_prefix + "/path", "Path to ONNX model file.",
+      m_prefix + "/path", "Path to the model file (.onnx or .tflite).",
       [this]()
       {
         std::lock_guard<std::mutex> lock(m_path_mutex);

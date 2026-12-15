@@ -1,9 +1,9 @@
 # ML models in the CV pipeline (plan)
 
 Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 2026-12-14
-(`src/cv/models/ModelRunner`); steps 2-4 and the load check not started. Each model gets a
-manual test cue in `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open
-were not discussed.
+(`src/cv/models/ModelRunner`); load check done (results under Order); steps 2-4 not started.
+Each model gets a manual test cue in `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The
+items under Open were not discussed.
 
 ## Scope (chat, 2026-12-14)
 
@@ -79,7 +79,11 @@ of their points.
 Cost: every new model is C++ in `CVAnalysis_FFI`, `cvgl_annotations.lua` and `.luarc.json`,
 which works against "other models later".
 
-### R3. A model is an `.onnx` file plus a description file
+### R3. A model is an `.onnx` or `.tflite` file plus a description file
+
+The runner picks the importer by extension (`readNetFromONNX` / `readNetFromTFLite`), so
+MediaPipe's own files are used as published, with no conversion step (agreed in chat
+2026-12-14, after the load check: face mesh exists only as `.tflite`).
 
 Beside `pose.onnx`, a `pose.json` (format open) gives:
 
@@ -142,6 +146,39 @@ because their output feeds contour finding in the same frame.
 Before step 2 or 3, a load check: `readNetFromONNX` on each candidate file, printing input and
 output shapes and running one forward pass, to find out early whether a file needs ONNX Runtime.
 
+### Load check (measured 2026-12-14, OpenCV 5.1.0, CPU, random input)
+
+OpenCV 5.1 also has `readNetFromTFLite`, so MediaPipe's own `.tflite` files (from its `.task`
+bundles) were tried as well. Homebrew's build has `ONNX Runtime: NO`, so `ENGINE_ORT` is not
+available; adding ONNX Runtime means linking it ourselves behind the runner.
+
+| File | Input | Loads | Forward |
+|---|---|---|---|
+| opencv_zoo `palm_detection_mediapipe_2023feb.onnx` | 1x192x192x3 f32 | yes | 1.8 ms |
+| opencv_zoo `handpose_estimation_mediapipe_2023feb.onnx` | 1x224x224x3 | yes | 1.2 ms |
+| opencv_zoo `person_detection_mediapipe_2023mar.onnx` | 1x3x224x224 | yes | 2.2 ms |
+| opencv_zoo `pose_estimation_mediapipe_2023mar.onnx` | 1x256x256x3 | yes | 2.1 ms |
+| opencv_zoo `face_detection_yunet_2023mar.onnx` | 1x3x640x640 | yes | 2.3 ms |
+| opencv_zoo `human_segmentation_pphumanseg_2023mar.onnx` | 1x3x192x192 | yes | 2.5 ms |
+| MoveNet MultiPose lightning (`Xenova/movenet-multipose-lightning`, fp32) | 1xHxWx3 **int32**, H/W free | yes | 4.8 ms at 256x256 |
+| MediaPipe `selfie_segmenter.tflite` | 1x3x256x256 (importer: NCHW) | yes | 2.0 ms |
+| MediaPipe `selfie_multiclass_256x256.tflite` | 1x3x256x256 | yes | **fails**: conv channel mismatch |
+| MediaPipe face landmarker: `face_detector.tflite` | 1x3x128x128 | yes | 0.9 ms |
+| MediaPipe face landmarker: `face_landmarks_detector.tflite` (478 points) | 1x3x256x256 | yes | 3.3 ms |
+| MediaPipe face landmarker: `face_blendshapes.tflite` | 1x146x2 | yes | 0.8 ms |
+| MediaPipe pose landmarker: `pose_detector.tflite` | – | **fails**: op `DENSIFY` | – |
+| MediaPipe pose landmarker: `pose_landmarks_detector.tflite` | 1x3x256x256 | yes | 4.4 ms |
+
+On a real image (OpenCV's `messi5.jpg`): the TFLite selfie mask and the ONNX PP-HumanSeg mask
+are both the person's shape and in register (IoU 0.67; the selfie model also takes in the
+ground at the feet), so both importers handle layout correctly. MoveNet finds the person (score
+0.62) with keypoints on the joints. Not checked against a reference implementation's numbers.
+
+Face mesh, which opencv_zoo lacks, loads from MediaPipe's own file. The two failures have
+working alternatives: PP-HumanSeg or the binary selfie model for segmentation, and opencv_zoo's
+ONNX person detector, the same network as `pose_detector.tflite`. YOLO-pose was not tried
+(Ultralytics, AGPL-3.0).
+
 ## Open
 
 - **Where description files and models live.** A `paths.models` list resolved like
@@ -171,4 +208,6 @@ Each is the alternative given in its section, with its cost there.
 - An optional points field on `ICVProcessor` (R1).
 - A set of Lua methods per model (R2).
 - One C++ class per model (R3).
+- Converting `.tflite` models to ONNX offline with `tf2onnx` (R3): a Python step per model, and
+  the converted file can behave differently from the published one.
 - ONNX Runtime as the first runtime (R4). A later addition behind the runner, not a rejection.
