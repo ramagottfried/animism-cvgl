@@ -4,9 +4,10 @@ Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 20
 (`src/cv/models/ModelRunner`); load check done (results under Order). Step 2 designed in chat
 2026-12-15 (R7, R8, implementation decisions at the end of R8) and built 2026-12-15
 (`ProcessorImageModel`, `models/selfie.json`, `models/pphumanseg.json`, `scripts/fetch_models.py`;
-notes as built at the end of R8), run on a camera in lua_core 2026-12-15 (both test cues work); steps 3-4 not started. Each model gets a manual test cue in
-`proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open were not discussed
-unless they say so.
+notes as built at the end of R8), run on a camera in lua_core 2026-12-15 (both test cues work).
+Step 3 designed in chat 2026-12-15 (R9; worker spec `.claude/ml-step3-spec.md`), not built. Step 4
+not started. Each model gets a manual test cue in `proj/ml-dev/`. The items under Open were not
+discussed unless they say so.
 
 ## Scope (chat, 2026-12-14)
 
@@ -266,6 +267,78 @@ As built, 2026-12-15 (details the spec left open, settled while auditing):
 - `mobilenet_v3_features.onnx` reports its input as `-1x3x-2x-3` (free H and W), so as a description
   it would be refused with `no fixed size`, which is what the rule is for.
 
+### R9. Step 3: points, single-pass pose (chat, 2026-12-15)
+
+Agreed in chat, all as recommended:
+
+- **Model.** MoveNet MultiPose Lightning, the fp32 ONNX file the load check ran (Xenova's
+  conversion on Hugging Face, Apache 2.0 like MoveNet; the source URL pins a revision).
+  `models/movenet.json`, so the set is `"movenet"`, named for the model as `selfie` and
+  `pphumanseg` are.
+- **`size` and `fit`.** `"size": [W, H]` is given when the network leaves its input size free
+  (MoveNet: multiples of 32, longer side 256 recommended), and refused when the network fixes it.
+  `fit` is required on every description: `"stretch"` (the two step-2 models, as probed) or
+  `"pad"` (scaled to fit, centred, the rest black; the border is taken off the output again: points
+  mapped back, a mask cropped). MoveNet is `pad`: it was trained on padded input that keeps the
+  aspect ratio, and a 16:9 frame stretched into a square makes people 56% as wide.
+- **Input.** A points kind accepts NHWC input; the image kind still refuses it (its reason was the
+  image output's layout, R8). An int32 input is accepted: the blob is made as float, then
+  converted. MoveNet: `color` rgb, `mean` 0, `std` 1/255.
+- **Decoder `movenet`.** `{ "kind": "movenet", "points": [17 names] }`: MoveNet's fixed layout, N
+  rows of points × (y, x, score) then (ymin, xmin, ymax, xmax, score). The boot pass checks a row
+  is 3 × points + 5 wide.
+- **`/cv/models`.** Like `/cv/process`: names separated by spaces, `"none"` at app start, the same
+  list again is no change. It takes only points-kind names; a points name in `/cv/process`, or an
+  image name in `/cv/models`, is refused naming the right setting. Per model:
+  `/cv/<name>/min_score` (instances under it are not reported; default 0.2) and
+  `/cv/<name>/track_radius` (default 0.2, the contours' units).
+- **Thread.** One per points model, made at boot, idle until selected. The camera thread leaves
+  the analysis camera's frame for it, newest wins; it runs the network, decodes, matches, and keeps
+  its newest result. `runTracking` attaches every points model's newest result to the frame it is
+  tracking, after the contours. A result can be older or newer than the frame's contours.
+- **Identity.** Matching runs on the model thread, each result against the one before;
+  `ContourSet::track`'s nearest-within-radius loop moves into a function both call. An instance's
+  position is the score-weighted mean of its points, so a hidden joint's guessed position counts
+  little. Ids are per set, count up from 0, and are never reused. Contours keep their reusable ids.
+- **Events by id, against the last frame the cue ran.** `CueRunner` keeps the ids of each set it
+  last delivered (like `m_openContourIds`, surviving cue changes and reloads) and makes the lists at
+  delivery: started and continued (instance indices), ended (ids). Not in tracking, because
+  `frameDataToLua` drops a frame a deselected processor made, after tracking ran on it. Contours
+  lose nothing by that (a processor change also restarts contour tracking, and
+  `closeOpenContours` closes every open id), but a person has nothing to do with the processor, so
+  an event riding on a dropped frame would never reach the cue, and a missed end is a voice that
+  never stops. A result joined to two frames would also repeat its starts. Comparing ids handles
+  both, and a deselected model (its set is empty, so every id ends), with no special case. It
+  needs ids that are never reused.
+- **Lua.** R2's methods, plus `instances_started(set)` and `instances_continued(set)` (1-based
+  indices) and `instances_ended(set)` (ids, since those instances are gone). An unknown set name,
+  or an unknown point name in `point_index`, is a Lua error listing the known ones; a model not
+  selected, or with no result yet, has 0 instances. `box(set, i)` is centre x, centre y, w, h (0-1,
+  y up), as contours' `center_x` / `size_x`. No `point_z` in step 3: MoveNet is 2D (Open, z).
+- Smaller: `/cv/track/reset` stays contours-only. The inspector shows each set's instance count.
+  The test cue `proj/ml-dev/movenet-test.lua` draws the first person's skeleton with `lua_shape`.
+
+Settled while writing the spec, not discussed in chat:
+
+- `num_points(set)`, for a loop over every point (R2 has only `point_index`).
+- A frame with no point sets at all (no CV: `lua_cli`, no camera, a tick between a processor change
+  and the new processor's first frame, or no points model loaded) reads every set as empty instead
+  of raising the unknown-name error, so a pose cue still runs there.
+- The frame is fitted into the network's input on the camera thread (one small resize per selected
+  model per frame), so the model thread never reads the camera's UMat, which the GL thread reads
+  after the swap.
+- Both kinds shrink with `INTER_AREA` (step 2 used `blobFromImageWithParams`' bilinear resize): a
+  1920-wide frame into 256 is a 7.5× reduction.
+- A free batch dimension is accepted and fed 1.
+- Points are not clamped: one in the padding lies a little outside 0-1.
+- `instance_id` out of range is -1 (0 is a real id); the other getters give 0 out of range, as for
+  contours.
+- A set's result carries no frame time (Open, Latency).
+- MoveNet tells left from right by the body, so with the camera flipped (`applyFlip`) `left_wrist`
+  is probably the performer's right wrist.
+- Source pinned to revision `8506174d`; the file's sha256 is Hugging Face's LFS hash and matched a
+  download (2026-12-15).
+
 ## Order
 
 1. **Runner.** Extract it and move `ProcessorTextureSynthesis` onto it, with no change in behaviour.
@@ -378,3 +451,22 @@ Chat, 2026-12-15 (R8 implementation):
 - A red line per model whose network is not fetched: every SC-only boot would show them.
 - A tiny generated ONNX fixture committed for an always-on end-to-end test: needs the Python
   `onnx` package once (a new dev dependency); the conversion is pinned by the unit test instead.
+
+Chat, 2026-12-15 (R9):
+
+- Naming the description `pose.json`: the name says nothing once a second pose model (MediaPipe's,
+  33 points) is added, and a project can still copy the file under a name of its own.
+- Padding implied by the points kind, with no `fit` field: a hidden rule, and a wrong one gives
+  plausible points. The input size derived from the frame's aspect (256 on the long side, the other
+  rounded to 32): MoveNet's rounding rule in the engine, and a size that changes with the camera.
+- A generic `points` decoder kind with layout fields (value order, where the box is): each field
+  would have one value in use (R7). It can come with the second regression model.
+- Sharing `/cv/track_radius` with the contours: ties together two settings a cue may want apart.
+- Points models as tasks on the analysis `ThreadPool`: they compete with contour analysis, and
+  frames queue instead of being skipped.
+- Events from the matcher, the contours' way, with instance tracking restarted on every processor
+  change so `closeOpenContours`-style closing covers dropped frames: every person ends and
+  restarts whenever a cue changes processor.
+- Event names parallel to the contours' (`instance_noteOn_idx(set)`, ...): an ended list given as
+  previous-frame indices needs a `prev_id` table to mean anything.
+- `box` as the lower-left corner.
