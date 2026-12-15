@@ -2,7 +2,7 @@
 
 Status: agreed 2026-12-14 (scope, R1-R6 and the order, in chat). Step 1 built 2026-12-14
 (`src/cv/models/ModelRunner`); load check done (results under Order). Step 2 designed in chat
-2026-12-15 (R7, R8), not built; steps 3-4 not started. Each model gets a manual test cue in
+2026-12-15 (R7, R8, implementation decisions at the end of R8), not built; steps 3-4 not started. Each model gets a manual test cue in
 `proj/ml-dev/` (`texturesynthesis-test.lua` so far). The items under Open were not discussed
 unless they say so.
 
@@ -147,6 +147,7 @@ because their output feeds contour finding in the same frame.
   operations. Descriptions are found once at boot, so a new or changed description needs a
   restart (parameters are collected once at startup). `CVPipeline` takes the folders as a
   constructor argument; with none (the tests' `CVPipeline eng;`) there are no described models.
+  `lua_core` therefore makes its `CVPipeline` in `init()`, after the config loads (R8).
 - **Every described network loads at boot**, so a wrong description, or a file that will not
   load, shows up at startup and not when a cue selects it mid-show. Cost: each is loaded whether
   used or not (a few MB and a few ms each).
@@ -206,6 +207,43 @@ because their output feeds contour finding in the same frame.
   enough to see it work; not otherwise discussed).
 - Runs on the camera thread (R6).
 
+Implementation decisions (chat 2026-12-15, all as recommended):
+
+- The class is `ProcessorImageModel`; the two descriptions are `models/selfie.json` and
+  `models/pphumanseg.json`.
+- `lua_core`'s `CVPipeline m_cv` becomes a `std::unique_ptr`, made in `init()` right after the
+  config loads, so R7's constructor argument can reach it.
+- `model` is a plain file name (no `/`) ending `.onnx` or `.tflite`; the fetch script saves the
+  file next to the description.
+- Names: the operations' `nameFits` moves to `src/utils/NameRule.hpp` and both use it. `none` is
+  reserved (`/cv/process` reads it as passthrough). A name equal to another processor's layer
+  (`edge`, `intensity`, the colour letters) is not refused: its layer loses to the earlier
+  processor in `/cv/process`, as any duplicate layer name does; documented.
+- Boot checks, each failure a red `<file>: <why>; not loaded` line: one input, 1x3xHxW with fixed
+  H and W, CV_32F. **NHWC input is refused in step 2**: no step-2 model has one, and how such a
+  model's output is laid out is untested. Then **one forward pass on a zero image**: the output is
+  1xCxHxW float and `decoder.channel` < C, so a wrong channel shows at boot.
+- A network file that is not there (not fetched) is **one yellow line** naming every missing file
+  and the fetch script, not a red line per model: the default `paths.models` applies to every
+  project. Every boot prints one line naming the models that loaded.
+- `ModelRunner`'s `Loaded` callback also gets the `cv::dnn::Net &`, which is where the holder
+  reads the input shape and runs the boot forward pass.
+- Tests: the description-to-`Image2BlobParams` conversion is checked against
+  `blobFromImageWithParams` on a known pixel; an end-to-end test runs the two real models through
+  `CVPipeline` when they have been fetched and prints SKIP otherwise.
+
+Measured 2026-12-15, for the spec:
+
+- `blobFromImageWithParams` applies `mean[i]` and `scalefactor[i]` to the blob's channel i, after
+  the RGB swap, so a published triplet (in the network's colour order) passes through unreordered.
+- Outputs (load-check log): selfie `[1,1,256,256]` float, range 0-1; PP-HumanSeg `[1,2,192,192]`
+  float, range 0.0003-0.9997 (already a probability). The load check read inputs with
+  `getMainGraph()->inputs()` and `argData()`, the calls R7 names.
+- Sources: selfie `.../selfie_segmenter/float16/1/selfie_segmenter.tflite` (versioned, not
+  `latest`; its md5 matches Google's), PP-HumanSeg from opencv_zoo on GitHub (its LFS etag is the
+  file's sha256). Licences: PP-HumanSeg Apache 2.0 (its opencv_zoo folder); selfie Apache 2.0 per
+  MediaPipe's Selfie Segmentation model card, not confirmed to be the card for this 2023 file.
+
 ## Order
 
 1. **Runner.** Extract it and move `ProcessorTextureSynthesis` onto it, with no change in behaviour.
@@ -254,10 +292,10 @@ ONNX person detector, the same network as `pose_detector.tflite`. YOLO-pose was 
 
 ## Open
 
-- **`models/mobilenet_v3_features.onnx` (11 MB) stays committed** for now (recommended
-  2026-12-15, not decided). It has no source URL to fetch from (`scripts/export_mobilenet.py`
+- **`models/mobilenet_v3_features.onnx` (11 MB) stays committed** (chat 2026-12-15: either is
+  fine, so it stays as it is). It has no source URL to fetch from (`scripts/export_mobilenet.py`
   makes it from torchvision), and its processor is C++ with no description file, which is where
-  the fetch script reads.
+  the fetch script reads. The gitignore patterns for network files do not untrack it.
 - **The texture experiment.** `texturesynthesis` is an experiment toward segmentation by
   texture, not yet doing what it is for (chat 2026-12-15); to be continued later. Its input
   preparation feeds MobileNetV3 a BGR frame scaled 1/255 (`swapRB=false`, no mean/std), while the
@@ -306,3 +344,15 @@ Chat, 2026-12-15 (R7):
 - Committing network files: the landmark and depth models add tens of MB, kept forever in
   history. Git LFS: every clone needs git-lfs installed, and GitHub's LFS bandwidth quota applies
   to a public repo's clones.
+
+Chat, 2026-12-15 (R8 implementation):
+
+- `CVPipeline::loadModels(folders)` on the existing `lua_core` member instead of a constructor
+  argument: the processor list could then change after construction, which every reader of it
+  without a lock assumes it does not.
+- Accepting NHWC input now: untested, and a guessed output layout gives a plausible wrong mask.
+- Checking the output shape on the first frame instead of a boot forward pass: a wrong
+  `decoder.channel` would show mid-show.
+- A red line per model whose network is not fetched: every SC-only boot would show them.
+- A tiny generated ONNX fixture committed for an always-on end-to-end test: needs the Python
+  `onnx` package once (a new dev dependency); the conversion is pinned by the unit test instead.
