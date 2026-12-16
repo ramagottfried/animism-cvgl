@@ -2,11 +2,24 @@
 
 #include "cv/models/ModelDescription.hpp"
 #include "cv/models/ModelInput.hpp"
+#include "cv/models/ModelKinds.hpp"
 #include "cv/models/ModelRunner.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "params/ParameterHelpers.hpp"
 #include <atomic>
 #include <chrono>
+
+// models/<name>.json of decoder.kind "image": a network block at the top level, and
+// decoder.channel.
+struct ImageDescription
+{
+  std::string name;
+  NetworkBlock net;
+  int channel = 0;
+};
+
+// nullopt, with `error` one line naming the key, on a refusal.
+std::optional<ImageDescription> parseImageDescription(const ModelFile &f, std::string &error);
 
 /**
  * @class ProcessorImageModel
@@ -18,7 +31,7 @@
 class ProcessorImageModel : public ICVProcessor
 {
 public:
-  explicit ProcessorImageModel(ModelDescription d);
+  explicit ProcessorImageModel(ImageDescription d);
   ~ProcessorImageModel() override = default;
 
   void process(const cv::UMat &input, cv::UMat &output) override;
@@ -48,7 +61,7 @@ private:
   // The load callback fills m_problem and m_input while m_runner is constructed; no path setting
   // is offered, so the network never reloads and they are read-only after that. Camera thread
   // only, except m_threshold, which OSC sets.
-  ModelDescription m_desc;
+  ImageDescription m_desc;
   std::string m_problem = "the network did not load";
   ModelInput m_input;
   std::atomic<int> m_threshold{128};
@@ -58,3 +71,6 @@ private:
   // Last: its constructor loads the network and calls back into the members above.
   ModelRunner m_runner;
 };
+
+// The table's factory for kind "image".
+std::unique_ptr<ICVProcessor> makeImageModel(const ModelFile &f, ModelProblem &p);

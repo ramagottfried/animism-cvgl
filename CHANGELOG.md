@@ -6,6 +6,36 @@ engine hands a cue), and engine, build and tooling behavior that changes how the
 runs or how you run it. Newest first.
 Open items are collected in [Future improvements](#future-improvements) at the end.
 
+## 2026-12-16 — hands: `mediapipe_hand`, and the table of model kinds
+
+Step 4 of `docs/ml-models-plan.md`. `models/mediapipe_hand.json` (`decoder.kind` `"mediapipe_hand"`,
+set `"mediapipe_hand"`, selected in `/cv/models`) finds hands with MediaPipe's palm detector, crops
+each (rotated, scaled) into the landmark network and, on the next frame, crops each hand from its
+last landmarks; the detector runs only while fewer than `max_instances` hands are tracked. 21 named
+points per hand (`wrist` ... `pinky_tip`), score = the hand's presence, ids from tracking (a hand
+keeps its id while tracked, ids are never reused). Settings: `/cv/mediapipe_hand/max_instances`
+(2, 1-8), `/cv/mediapipe_hand/min_score` (0.5: below it a hand is not reported and stops being
+tracked), `/cv/mediapipe_hand/detect_score` (0.5, the palm detector's). The model copies the whole
+frame to its thread and does the crops there. Test cue: `proj/ml-dev/mediapipe-hand-test.lua`.
+
+Lua: `analysis:instance_label(set, i)`, the instance's label (`"left"` / `"right"` for a hand), nil
+when the set has none. The label is MediaPipe's own, not inverted: it describes the hand as it
+appears in the frame (measured on MediaPipe's test image), so with a flipped camera it is the
+performer's other hand. To show performers a mirror, flip the view (`screen.views[].flip`) and leave
+the camera unflipped; `proj/ml-dev/config.json` now does that.
+
+Descriptions: a network is now a block (`model`, `color`, `mean`, `std`, `source`, `sha256`, `fit`
+when the block takes one, optional `size`): the top level of an `image` or `movenet` description,
+`detector` and `landmarks` in a `mediapipe_hand` one (`landmarks` has no `fit`: the crop is its
+input). `decoder.labels` names a set's labels (two for a hand: MediaPipe's Left, then Right).
+`scripts/fetch_models.py` fetches every network block of a description, one line per block.
+
+C++: the kinds are one table, `src/cv/models/ModelKinds.cpp` (a name and a factory); a points kind
+is a `PointsKind` that a `PointsModel` runs (the thread, selection, newest-wins and newest result are
+the `PointsModel`'s). `image` and `movenet` moved onto it with no change in behavior. The
+`Kind` enum and the per-kind fields of `ModelDescription` are gone: `ModelFile`, `NetworkBlock` and
+the per-kind `parse...Description` replace them. How to add a kind: `docs/adding-a-model.md`.
+
 ## 2026-12-15 — points models: pose with MoveNet (`/cv/models`)
 
 Step 3 of `docs/ml-models-plan.md`. A description with `decoder: { kind: "movenet", points: [...] }`

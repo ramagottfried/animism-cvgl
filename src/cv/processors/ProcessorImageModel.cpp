@@ -17,15 +17,33 @@ bool outputFits(const cv::Mat &out, std::string &why)
 }
 } // namespace
 
-ProcessorImageModel::ProcessorImageModel(ModelDescription d)
+std::optional<ImageDescription> parseImageDescription(const ModelFile &f, std::string &error)
+{
+  ImageDescription d;
+  d.name = f.name;
+  if (!parseNetworkBlock(f.json, "", true, {"decoder"}, f, d.net, error))
+    return std::nullopt;
+  const nlohmann::json &dec = f.json["decoder"];
+  if (!checkDecoderKeys(dec, {"channel"}, error))
+    return std::nullopt;
+  if (!dec["channel"].is_number_integer() || dec["channel"].get<long long>() < 0)
+  {
+    error = "\"decoder.channel\" must be an integer >= 0";
+    return std::nullopt;
+  }
+  d.channel = dec["channel"].get<int>();
+  return d;
+}
+
+ProcessorImageModel::ProcessorImageModel(ImageDescription d)
     : m_desc(std::move(d)),
-      m_runner("/cv/" + m_desc.name, m_desc.name, m_desc.model,
+      m_runner("/cv/" + m_desc.name, m_desc.name, m_desc.net.model,
                [this](cv::dnn::Net &net, const std::vector<std::string> &)
                {
                  try
                  {
                    std::string why;
-                   const std::optional<ModelInput> in = readModelInput(net, m_desc, why);
+                   const std::optional<ModelInput> in = readModelInput(net, m_desc.net, false, why);
                    if (!in)
                    {
                      m_problem = why;
@@ -83,8 +101,8 @@ void ProcessorImageModel::process(const cv::UMat &input, cv::UMat &output)
           warn("input is not an 8-bit BGR image");
           return;
         }
-        const cv::Mat fitted = fitImage(input, m_desc.pad, m_input.size);
-        net.setInput(inputBlob(fitted, m_desc, m_input));
+        const cv::Mat fitted = fitImage(input, m_desc.net.pad, m_input.size);
+        net.setInput(inputBlob(fitted, m_desc.net, m_input));
         cv::Mat out;
         if (!m_runner.forward(net, "", out))
           return;
@@ -102,7 +120,7 @@ void ProcessorImageModel::process(const cv::UMat &input, cv::UMat &output)
         }
         const int H = out.size[2], W = out.size[3];
         cv::Mat plane(H, W, CV_32F, out.ptr<float>() + (size_t)m_desc.channel * H * W);
-        if (m_desc.pad)
+        if (m_desc.net.pad)
           plane = plane(outputContent(fitContent(true, input.size(), m_input.size), m_input.size,
                                       cv::Size(W, H)));
         cv::Mat plane8;
@@ -120,4 +138,18 @@ ICVProcessor::AnalysisInput ProcessorImageModel::analysisInput()
     return {};
   return {std::move(m_threshold_output), [layer = std::move(m_mask), n = m_desc.name](int)
           { return std::vector<StatLayer>{{n, layer, {}}}; }};
+}
+
+std::unique_ptr<ICVProcessor> makeImageModel(const ModelFile &f, ModelProblem &p)
+{
+  std::optional<ImageDescription> d = parseImageDescription(f, p.refused);
+  if (!d || !networksPresent({d->net.model}, p))
+    return nullptr;
+  auto proc = std::make_unique<ProcessorImageModel>(std::move(*d));
+  if (!proc->problem().empty())
+  {
+    p.refused = proc->problem();
+    return nullptr;
+  }
+  return proc;
 }

@@ -131,6 +131,22 @@ bool ModelRunner::forward(cv::dnn::Net &net, const std::string &output, cv::Mat 
   }
 }
 
+bool ModelRunner::forwardAll(cv::dnn::Net &net, std::vector<cv::Mat> &outs)
+{
+  try
+  {
+    outs.clear();
+    net.forward(outs, net.getUnconnectedOutLayersNames());
+    return true;
+  }
+  catch (const cv::Exception &e)
+  {
+    std::cerr << "\033[1;33m[" << m_tag << "] Forward failed for all outputs: " << e.what()
+              << "\033[0m" << std::endl;
+    return false;
+  }
+}
+
 void ModelRunner::withOutputs(const std::function<void(const std::vector<std::string> &)> &fn)
 {
   std::lock_guard<std::mutex> lock(m_net_mutex);

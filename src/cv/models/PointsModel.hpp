@@ -1,30 +1,16 @@
 #pragma once
 
 #include "cv/AnalysisData.hpp"
-#include "cv/models/ModelDescription.hpp"
-#include "cv/models/ModelInput.hpp"
-#include "cv/models/ModelRunner.hpp"
 #include "params/IControllable.hpp"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
 #include <vector>
-
-// True when `out` is a movenet output for `npoints` points: 3-D 1 x N x (3*npoints + 5) float,
-// N >= 1. Else why: "output is <shape>; the movenet decoder takes 1xNx<3P+5> float (<P> points)".
-bool movenetOutputFits(const cv::Mat &out, size_t npoints, std::string &why);
-
-// The instances of a movenet output at or above min_score, in row order. Row layout: for k <
-// P, (y, x, score) at 3k; then ymin, xmin, ymax, xmax, score at 3P. Positions go through
-// inputToImage(content, net, (x, y)) and y is flipped (1 - y). Box: the corners (xmin, ymin) and
-// (xmax, ymax) mapped the same way, stored as centre x, centre y (flipped), w, h. Sets
-// point_names; name, ids and the event lists are left empty. Precondition: movenetOutputFits.
-PointSet decodeMovenet(const cv::Mat &out, const std::vector<std::string> &points,
-                       const cv::Rect &content, cv::Size net, float min_score);
 
 // Gives a set's instances ids from one result to the next (R9): an instance continues the
 // previous result's instance that matchNearest pairs it with, by position; any other gets the
@@ -42,45 +28,74 @@ private:
   int m_next_id = 0;
 };
 
-// A described model of a points kind (decoder.kind "movenet"; R9). Loads at construction; runs on
-// a thread of its own on the newest frame offered while it is selected, and keeps its newest
-// result. Threads: offer() on the camera thread; setSelected(), selected(), latest() on any;
-// stop() from one thread; the rest on its own thread.
+// What prepare() hands the model thread: an image made from the frame, and where the frame lies in
+// it (pixels of image; the whole image when the frame is copied as is).
+struct PreparedFrame
+{
+  cv::Mat image;
+  cv::Rect content;
+};
+
+// A points kind: what a PointsModel runs (R10). The kind owns its networks and its history; the
+// PointsModel owns the thread, the selection, newest-wins and the newest result.
+// Threads: prepare() on the camera thread; run() and reset() on the model thread; parameters() at
+// boot, their values set by OSC on any thread (atomics); the names are fixed after construction.
+class PointsKind
+{
+public:
+  virtual ~PointsKind() = default;
+  virtual const std::vector<std::string> &pointNames() const = 0; // decoder.points
+  // decoder.labels; empty (the default) when the set has none.
+  virtual const std::vector<std::string> &labelNames() const;
+  // Once per frame while selected; frame is 8UC3, not empty. The frame's UMat is not to be kept:
+  // the GL thread reads it after the swap.
+  virtual PreparedFrame prepare(const cv::UMat &frame) = 0;
+  // One result, or nullopt to skip this frame (with `why` set to have it printed, at most once a
+  // second). Fills id, score, box, x, y, point_score, and label when labelNames() is not empty;
+  // the PointsModel sets name, point_names and label_names. Ids are never reused within the set,
+  // reset() included. A cv::Exception counts as a skip; the PointsModel catches and prints it.
+  virtual std::optional<PointSet> run(const PreparedFrame &frame, std::string &why) = 0;
+  // Before the first run of a new selection: the next run starts with no history; ids go on.
+  virtual void reset() = 0;
+  // /cv/<name>/...
+  virtual std::vector<Parameter> parameters() = 0;
+};
+
+// A points model: a PointsKind (decoder.kind of a points kind in the table, R10) run on a thread
+// of its own on the newest frame offered while it is selected, keeping its newest result.
+// Threads: offer() on the camera thread; setSelected(), selected(), latest() on any; stop() from
+// one thread; the rest on its own thread.
 class PointsModel : public IControllable
 {
 public:
-  explicit PointsModel(ModelDescription d); // starts the thread when problem() is empty
-  ~PointsModel();                           // stop()
-  const std::string &problem() const;       // empty when usable; fixed after construction
+  PointsModel(std::string name, std::unique_ptr<PointsKind> kind); // starts the thread
+  ~PointsModel();                                                  // stop()
   const std::string &name() const;
-  // A change starts a new selection: the frame waiting and the result are dropped, and matching
-  // starts from nothing (ids go on counting).
+  // A change starts a new selection: the frame waiting and the result are dropped, and the kind
+  // starts from no history (ids go on counting).
   void setSelected(bool on);
   bool selected() const;
-  // When selected and usable: fits the frame (8UC3) into the input here, on the calling thread,
-  // and leaves it for the thread, replacing one not yet taken.
+  // When selected: the kind prepares the frame (8UC3) here, on the calling thread, and it is left
+  // for the thread, replacing one not yet taken.
   void offer(const cv::UMat &frame);
-  // The newest result of the current selection, else a set with no instances; name and
-  // point_names always set.
+  // The newest result of the current selection, else a set with no instances; name, point_names
+  // and label_names always set.
   PointSet latest() const;
   // The thread finishes its pass and exits; offer() does nothing afterwards. Idempotent.
   void stop();
-  // /cv/<name>/min_score, /cv/<name>/track_radius
+  // The kind's: /cv/<name>/...
   std::vector<Parameter> getParameters() override;
 
 private:
   struct Pending
   {
-    cv::Mat fitted;
-    cv::Rect content;
+    PreparedFrame frame;
     uint64_t generation;
   };
   void threadMain();
 
-  ModelDescription m_desc;
-  std::string m_problem = "the network did not load";
-  ModelInput m_input;
-  std::atomic<float> m_min_score{0.2f}, m_track_radius{0.2f};
+  const std::string m_name;
+  std::unique_ptr<PointsKind> m_kind;
 
   mutable std::mutex m_lock; // guards the five below
   std::condition_variable m_wake;
@@ -91,14 +106,10 @@ private:
   bool m_stopping = false;
 
   // The model thread's own.
-  InstanceIds m_ids;
   uint64_t m_history_generation = 0;
   // At most one warning a second each: offer() (camera thread) and the model thread.
   std::chrono::steady_clock::time_point m_camera_warn{}, m_model_warn{};
 
-  // Loads in its constructor, calling back into the members above.
-  ModelRunner m_runner;
-
-  // Last: started at the end of the constructor, only when m_problem is empty.
+  // Last: started at the end of the constructor.
   std::thread m_thread;
 };

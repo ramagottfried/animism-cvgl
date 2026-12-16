@@ -1,0 +1,23 @@
+{
+  "detector": {
+    "model": "palm_detection_mediapipe_2023feb.onnx",
+    "color": "rgb", "mean": 0.0, "std": 1.0, "fit": "pad",
+    "source": "https://github.com/opencv/opencv_zoo/raw/main/models/palm_detection_mediapipe/palm_detection_mediapipe_2023feb.onnx",
+    "sha256": "78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c"
+  },
+  "landmarks": {
+    "model": "handpose_estimation_mediapipe_2023feb.onnx",
+    "color": "rgb", "mean": 0.0, "std": 1.0,
+    "source": "https://github.com/opencv/opencv_zoo/raw/main/models/handpose_estimation_mediapipe/handpose_estimation_mediapipe_2023feb.onnx",
+    "sha256": "db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c"
+  },
+  "decoder": {
+    "kind": "mediapipe_hand",
+    "points": ["wrist", "thumb_cmc", "thumb_mcp", "thumb_ip", "thumb_tip",
+               "index_finger_mcp", "index_finger_pip", "index_finger_dip", "index_finger_tip",
+               "middle_finger_mcp", "middle_finger_pip", "middle_finger_dip", "middle_finger_tip",
+               "ring_finger_mcp", "ring_finger_pip", "ring_finger_dip", "ring_finger_tip",
+               "pinky_mcp", "pinky_pip", "pinky_dip", "pinky_tip"],
+    "labels": ["left", "right"]
+  }
+}

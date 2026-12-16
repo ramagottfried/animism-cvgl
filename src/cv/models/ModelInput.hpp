@@ -31,8 +31,9 @@ inline std::string matShapeStr(const cv::Mat &m)
   return o.str();
 }
 
-// Checks the network's one input against the description. nullopt + `why` on a refusal.
-std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const ModelDescription &d,
+// Checks the network's one input against its block. nullopt + `why` on a refusal. An NHWC input
+// is refused (as "an image model takes NCHW") unless nhwcAllowed.
+std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const NetworkBlock &b, bool nhwcAllowed,
                                          std::string &why);
 // Where an image of size `image` lands in an input of size `net`. stretch: the whole input. pad:
 // scaled by s = min(net.w / image.w, net.h / image.h) to (int(image.w * s), int(image.h * s)),
@@ -41,9 +42,9 @@ cv::Rect fitContent(bool pad, cv::Size image, cv::Size net);
 // `image` (8UC3, Mat or UMat) resized into fitContent's rect of a net-sized 8UC3 cv::Mat, the rest
 // 0. INTER_AREA when the rect's area is smaller than the image's, else INTER_LINEAR.
 cv::Mat fitImage(cv::InputArray image, bool pad, cv::Size net);
-// The blob for a fitted image: blobFromImageWithParams(fitted, imageBlobParams(d, in.size)) with
+// The blob for a fitted image: blobFromImageWithParams(fitted, imageBlobParams(b, in.size)) with
 // datalayout cv::DNN_LAYOUT_NHWC when in.nhwc, then convertTo CV_32S (rounding) when in.depth is.
-cv::Mat inputBlob(const cv::Mat &fitted, const ModelDescription &d, const ModelInput &in);
+cv::Mat inputBlob(const cv::Mat &fitted, const NetworkBlock &b, const ModelInput &in);
 // A zero blob of the input's shape and depth, for the boot forward pass.
 cv::Mat zeroBlob(const ModelInput &in);
 // A position in 0-1 of the network input back to 0-1 of the image (y down): undoes fitContent.

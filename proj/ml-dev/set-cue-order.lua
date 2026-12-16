@@ -5,4 +5,5 @@ return {
     "selfie-test",
     "pphumanseg-test",
     "movenet-test",
+    "mediapipe-hand-test",
 }

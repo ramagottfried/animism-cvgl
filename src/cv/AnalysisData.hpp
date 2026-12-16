@@ -29,9 +29,11 @@ struct PointSet
 {
   std::string name;                     // the model's: /cv/models, the Lua set name
   std::vector<std::string> point_names; // decoder.points
+  std::vector<std::string> label_names; // decoder.labels; empty: the set has no labels
   // Per instance i, in the network's order, those under /cv/<name>/min_score left out:
   std::vector<int> id;           // the same from result to result; never reused (R9)
   std::vector<float> score;      // the instance's
+  std::vector<int> label;        // index into label_names; one per instance, empty without labels
   std::vector<cv::Vec4f> box;    // centre x, centre y, w, h
   std::vector<float> x, y, point_score; // point k of instance i at [i * point_names.size() + k]
   // Against the last frame the cue ran, filled by CueRunner (deriveInstanceEvents); empty before:

@@ -329,6 +329,12 @@ function AnalysisData:instance_id(set, i) end
 ---@return number 0 out of range
 function AnalysisData:instance_score(set, i) end
 
+---The instance's label (a hand's "left" / "right"), from the set's decoder.labels.
+---@param set string
+---@param i integer
+---@return string|nil nil when the set has no labels, or out of range
+function AnalysisData:instance_label(set, i) end
+
 ---Centre x, centre y, width, height (0-1, y up).
 ---@param set string
 ---@param i integer

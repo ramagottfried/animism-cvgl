@@ -24,6 +24,7 @@
 #include "cv/processors/ProcessorTextureEnergy.hpp"
 #include "cv/processors/ProcessorImageModel.hpp"
 #include "cv/models/ModelDescription.hpp"
+#include "cv/models/ModelKinds.hpp"
 #include <filesystem>
 
 using namespace cv;
@@ -58,50 +59,42 @@ CVPipeline::CVPipeline(const std::vector<std::string> &model_folders)
   std::string folder_list;
   for (const std::string& f : model_folders)
     folder_list += (folder_list.empty() ? "" : ", ") + f;
-  const std::vector<ModelDescription> descriptions = findModelDescriptions(
+  const std::vector<ModelFile> files = findModelFiles(
       model_folders, std::set<std::string>(m_processor_keys.begin(), m_processor_keys.end()));
   std::string not_fetched, loaded;
-  for (const ModelDescription& d : descriptions)
+  for (const ModelFile& f : files)
   {
-    if (!std::filesystem::exists(d.model))
+    ModelProblem problem;
+    if (f.kind->image)
     {
-      not_fetched +=
-          (not_fetched.empty() ? "" : ", ") + std::filesystem::path(d.model).filename().string();
-      continue;
-    }
-    auto refuse = [&](const std::string& problem)
-    {
-      std::cerr << "\033[1;31m[CVPipeline] " << d.file << ": " << problem << "; not loaded\033[0m"
-                << std::endl;
-    };
-    if (d.kind == ModelDescription::Kind::Movenet)
-    {
-      auto model = std::make_unique<PointsModel>(d);
-      if (!model->problem().empty())
-      {
-        refuse(model->problem());
-        continue;
-      }
-      m_points_models.push_back(std::move(model));
+      std::unique_ptr<ICVProcessor> proc = f.kind->image(f, problem);
+      if (proc)
+        add(f.name, std::move(proc));
     }
     else
     {
-      auto proc = std::make_unique<ProcessorImageModel>(d);
-      if (!proc->problem().empty())
-      {
-        refuse(proc->problem());
-        continue;
-      }
-      add(d.name, std::move(proc));
+      std::unique_ptr<PointsKind> kind = f.kind->points(f, problem);
+      if (kind)
+        m_points_models.push_back(std::make_unique<PointsModel>(f.name, std::move(kind)));
     }
-    loaded += (loaded.empty() ? "" : ", ") + d.name;
+    for (const std::string& n : problem.not_fetched)
+      not_fetched += (not_fetched.empty() ? "" : ", ") + n;
+    if (!problem.refused.empty())
+    {
+      std::cerr << "\033[1;31m[CVPipeline] " << f.file << ": " << problem.refused
+                << "; not loaded\033[0m" << std::endl;
+      continue;
+    }
+    if (!problem.not_fetched.empty())
+      continue;
+    loaded += (loaded.empty() ? "" : ", ") + f.name;
   }
   if (!not_fetched.empty())
     std::cerr << "\033[1;33m[CVPipeline] not fetched: " << not_fetched
               << "; run scripts/fetch_models.py\033[0m" << std::endl;
   if (!loaded.empty())
     std::cout << "[CVPipeline] models: " << loaded << " (" << folder_list << ")" << std::endl;
-  if (descriptions.empty() && !model_folders.empty())
+  if (files.empty() && !model_folders.empty())
     std::cout << "[CVPipeline] no model descriptions in " << folder_list << std::endl;
 
   m_running = {m_processors[0].get()};

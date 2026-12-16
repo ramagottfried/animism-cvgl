@@ -26,12 +26,17 @@ using json = nlohmann::json;
 #include "cv/CVPipeline.hpp"
 #include "cv/NearestMatch.hpp"
 #include "cv/models/ModelDescription.hpp"
+#include "cv/models/MediapipeHand.hpp"
 #include "cv/models/ModelInput.hpp"
+#include "cv/models/ModelKinds.hpp"
+#include "cv/models/Movenet.hpp"
 #include "cv/models/PointsModel.hpp"
 #include "cv/processors/ICVProcessor.hpp"
 #include "cv/processors/ProcessorDenseFlow.hpp"
 #include "cv/processors/ProcessorImageModel.hpp"
 #include "gl/Transform2D.hpp"
+#include "utils/NameRule.hpp"
+#include <opencv2/imgcodecs.hpp>
 #include "gl/scene/IsfOperation.hpp"
 #include "gl/scene/Scene.hpp"
 #include "gl/window/GLWindow.hpp"
@@ -10457,6 +10462,36 @@ static bool test_newest_gate()
   return ok;
 }
 
+// One description parsed by its kind's own parse (what a factory does first).
+struct ParsedModel
+{
+  bool ok = false;
+  std::string err;
+  std::optional<ImageDescription> image;
+  std::optional<MovenetDescription> movenet;
+  std::optional<HandDescription> hand;
+};
+
+static ParsedModel parseModelFile(const nlohmann::json &j, const std::string &path)
+{
+  ParsedModel r;
+  ModelFile f;
+  f.name = std::filesystem::path(path).stem().string();
+  f.file = path;
+  f.json = j;
+  f.kind = checkDecoderKind(j, r.err);
+  if (!f.kind)
+    return r;
+  const std::string kind = f.kind->name;
+  if (kind == "image")
+    r.ok = (r.image = parseImageDescription(f, r.err)).has_value();
+  else if (kind == "movenet")
+    r.ok = (r.movenet = parseMovenetDescription(f, r.err)).has_value();
+  else
+    r.ok = (r.hand = parseHandDescription(f, r.err)).has_value();
+  return r;
+}
+
 // Described image models (docs/ml-models-plan.md R7, R8): description parsing, the blob
 // preparation, the folder scan, the load checks and, when the networks are fetched, the real pair
 // through CVPipeline.
@@ -10487,42 +10522,47 @@ static bool test_model_descriptions()
       {"fit", "stretch"},      {"decoder", {{"kind", "image"}, {"channel", 1}}},
       {"source", "file:///x"}, {"sha256", "00"}};
 
-  // a. the shipped descriptions
-  for (const char *name : {"selfie", "pphumanseg", "movenet"})
+  // a. the shipped descriptions, through the scan and each kind's parse
   {
-    const fs::path f = fs::path("..") / "models" / (std::string(name) + ".json");
-    std::string err;
-    std::optional<ModelDescription> d;
-    try
+    const auto files = findModelFiles({"../models"}, {"basic", "canny"});
+    for (const char *name : {"selfie", "pphumanseg", "movenet", "mediapipe_hand"})
     {
-      d = parseModelDescription(readJson(f), f, err);
+      const auto it = std::find_if(files.begin(), files.end(),
+                                   [&](const ModelFile &f) { return f.name == name; });
+      if (it == files.end())
+      {
+        report((std::string("a ") + name + " found by the scan").c_str(), false, "missing");
+        continue;
+      }
+      const ParsedModel d = parseModelFile(it->json, it->file);
+      report((std::string("a ") + name + " parses").c_str(), d.ok, d.err);
+      if (!d.ok)
+        continue;
+      if (std::string(name) == "movenet")
+        report("a movenet: points, 17, left_wrist, 256x256, pad",
+               d.movenet->points.size() == 17 && d.movenet->points[9] == "left_wrist" &&
+                   d.movenet->net.size && *d.movenet->net.size == cv::Size(256, 256) &&
+                   d.movenet->net.pad,
+               std::to_string(d.movenet->points.size()) + " points");
+      else if (std::string(name) == "mediapipe_hand")
+        report("a mediapipe_hand: 21 points, wrist..pinky_tip, labels, detector pad, no sizes",
+               d.hand->points.size() == 21 && d.hand->points[0] == "wrist" &&
+                   d.hand->points[20] == "pinky_tip" &&
+                   d.hand->labels == std::vector<std::string>({"left", "right"}) &&
+                   d.hand->detector.pad && !d.hand->detector.size && !d.hand->landmarks.size,
+               std::to_string(d.hand->points.size()) + " points");
+      else
+        report((std::string("a ") + name + ": stretch, no size").c_str(),
+               d.image && !d.image->net.pad && !d.image->net.size, "");
     }
-    catch (const std::exception &e)
-    {
-      err = e.what();
-    }
-    report((std::string("a ") + name + " parses").c_str(), d && d->name == name,
-           d ? d->model : err);
-    if (!d)
-      continue;
-    if (std::string(name) == "movenet")
-      report("a movenet: points, 17, left_wrist, 256x256, pad",
-             d->kind == ModelDescription::Kind::Movenet && d->points.size() == 17 &&
-                 d->points[9] == "left_wrist" && d->size && *d->size == cv::Size(256, 256) &&
-                 d->pad,
-             std::to_string(d->points.size()) + " points");
-    else
-      report((std::string("a ") + name + ": stretch, no size").c_str(),
-             d->kind == ModelDescription::Kind::Image && !d->pad && !d->size, "");
   }
 
   // b. each refusal names its key
   {
     auto refused = [&](const char *what, const nlohmann::json &j, const std::string &key)
     {
-      std::string err;
-      auto d = parseModelDescription(j, "x/net.json", err);
-      report(what, !d && err.find(key) != std::string::npos, err.empty() ? "accepted" : err);
+      const ParsedModel d = parseModelFile(j, "x/net.json");
+      report(what, !d.ok && d.err.find(key) != std::string::npos, d.err.empty() ? "accepted" : d.err);
     };
     for (const char *k : {"model", "color", "mean", "std", "fit", "decoder", "source", "sha256"})
     {
@@ -10544,7 +10584,7 @@ static bool test_model_descriptions()
     refused("b std 0", j, "std");
     j = good;
     j["decoder"]["kind"] = "points";
-    refused("b decoder.kind points", j, "image, movenet");
+    refused("b decoder.kind points", j, "image, movenet, mediapipe_hand");
     j = good;
     j["fit"] = "crop";
     refused("b fit crop", j, "fit");
@@ -10558,10 +10598,8 @@ static bool test_model_descriptions()
     nlohmann::json mv = good;
     mv["decoder"] = {{"kind", "movenet"}, {"points", {"nose", "left_eye"}}};
     {
-      std::string err;
-      auto d = parseModelDescription(mv, "x/net.json", err);
-      report("b movenet parses",
-             d && d->kind == ModelDescription::Kind::Movenet && d->points.size() == 2, err);
+      const ParsedModel d = parseModelFile(mv, "x/net.json");
+      report("b movenet parses", d.ok && d.movenet && d.movenet->points.size() == 2, d.err);
     }
     j = mv;
     j["decoder"].erase("points");
@@ -10596,11 +10634,40 @@ static bool test_model_descriptions()
     j = good;
     j["model"] = "x.pt";
     refused("b model x.pt", j, "model");
-    std::string err;
-    auto d = parseModelDescription(good, "x/net.json", err);
-    report("b good one parses", d && d->name == "net" && d->rgb && d->channel == 1 &&
-                                    d->mean[2] == 0.5 && d->std[1] == 0.25,
-           err);
+    const ParsedModel d = parseModelFile(good, "x/net.json");
+    report("b good one parses",
+           d.ok && d.image->name == "net" && d.image->net.rgb && d.image->channel == 1 &&
+               d.image->net.mean[2] == 0.5 && d.image->net.std[1] == 0.25,
+           d.err);
+
+    // The hand description's own refusals.
+    std::ifstream hin("../models/mediapipe_hand.json");
+    const nlohmann::json hand = nlohmann::json::parse(hin);
+    {
+      const ParsedModel h = parseModelFile(hand, "x/hand.json");
+      report("b hand parses", h.ok, h.err);
+    }
+    j = hand;
+    j.erase("landmarks");
+    refused("b hand without landmarks", j, "missing key \"landmarks\"");
+    j = hand;
+    j["landmarks"]["fit"] = "pad";
+    refused("b hand landmarks.fit", j, "unknown key \"landmarks.fit\"");
+    j = hand;
+    j["detector"].erase("fit");
+    refused("b hand detector without fit", j, "missing key \"detector.fit\"");
+    j = hand;
+    j["detector"].erase("sha256");
+    refused("b hand detector without sha256", j, "missing key \"detector.sha256\"");
+    j = hand;
+    j["decoder"]["labels"] = {"left"};
+    refused("b hand one label", j, "must be two names");
+    j = hand;
+    j["decoder"]["labels"] = {"left", "left"};
+    refused("b hand duplicate labels", j, "decoder.labels");
+    j = hand;
+    j["model"] = "x.onnx";
+    refused("b hand top-level model", j, "unknown key \"model\"");
   }
 
   // c. imageBlobParams against blobFromImageWithParams on one known pixel
@@ -10608,7 +10675,7 @@ static bool test_model_descriptions()
     cv::Mat px(1, 1, CV_8UC3, cv::Scalar(10, 20, 30)); // BGR
     for (bool rgb : {true, false})
     {
-      ModelDescription d;
+      NetworkBlock d;
       d.rgb = rgb;
       d.mean = cv::Vec3d(0.1, 0.2, 0.3);
       d.std = cv::Vec3d(0.5, 0.25, 1.0);
@@ -10636,13 +10703,14 @@ static bool test_model_descriptions()
     writeJson(b / "dup.json", other);
     // A refused description still claims its name: the later folder's is not used.
     nlohmann::json broken = good;
-    broken["color"] = "rgba";
+    broken["decoder"]["kind"] = "nope";
     writeJson(a / "shadow.json", broken);
     writeJson(b / "shadow.json", good);
-    auto found = findModelDescriptions({a.string(), b.string(), (tmp / "missing").string()},
-                                       {"basic", "canny"});
+    auto found = findModelFiles({a.string(), b.string(), (tmp / "missing").string()},
+                                {"basic", "canny"});
+    const ParsedModel dup = found.empty() ? ParsedModel() : parseModelFile(found[0].json, found[0].file);
     report("d only dup survives, from the first folder; a refused shadow is not replaced",
-           found.size() == 1 && found[0].name == "dup" && found[0].channel == 1,
+           found.size() == 1 && found[0].name == "dup" && dup.ok && dup.image->channel == 1,
            std::to_string(found.size()) + " found");
   }
 
@@ -10656,6 +10724,37 @@ static bool test_model_descriptions()
     report("e missing network file: not offered",
            std::find(keys.begin(), keys.end(), "ghost") == keys.end(),
            std::to_string(keys.size()) + " keys");
+
+    // Through the factory: not_fetched names the file, nothing else is set.
+    ModelFile gf;
+    gf.name = "ghost";
+    gf.file = (e / "ghost.json").string();
+    gf.json = good;
+    gf.kind = findModelKind("image");
+    ModelProblem gp;
+    auto none = gf.kind->image(gf, gp);
+    report("e factory: not_fetched names the file",
+           !none && gp.refused.empty() && gp.not_fetched == std::vector<std::string>({"net.onnx"}),
+           gp.not_fetched.empty() ? gp.refused : gp.not_fetched[0]);
+
+    // A hand description with only the detector there names just the landmark file.
+    const fs::path hd = tmp / "hand";
+    fs::create_directories(hd);
+    std::ifstream hin("../models/mediapipe_hand.json");
+    nlohmann::json hj = nlohmann::json::parse(hin);
+    std::ofstream(hd / "palm_detection_mediapipe_2023feb.onnx") << "x";
+    ModelFile hf;
+    hf.name = "hand";
+    hf.file = (hd / "hand.json").string();
+    hf.json = hj;
+    hf.kind = findModelKind("mediapipe_hand");
+    ModelProblem hp;
+    auto hnone = hf.kind->points(hf, hp);
+    report("e hand factory: not_fetched names just the landmark file",
+           !hnone && hp.refused.empty() &&
+               hp.not_fetched ==
+                   std::vector<std::string>({"handpose_estimation_mediapipe_2023feb.onnx"}),
+           hp.not_fetched.empty() ? hp.refused : hp.not_fetched[0]);
   }
 
   // f. free H/W is refused at load
@@ -10667,15 +10766,21 @@ static bool test_model_descriptions()
     nlohmann::json j = good;
     j["model"] = "net.onnx";
     writeJson(f / "free.json", j);
-    std::string err;
-    auto d = parseModelDescription(readJson(f / "free.json"), f / "free.json", err);
-    if (!d || ec)
-      report("f free H/W", false, d ? ec.message() : err);
+    const ParsedModel d = parseModelFile(readJson(f / "free.json"), (f / "free.json").string());
+    if (!d.ok || ec)
+      report("f free H/W", false, d.ok ? ec.message() : d.err);
     else
     {
-      ProcessorImageModel proc(*d);
-      report("f free H/W: no fixed size", proc.problem().find("no fixed size") != std::string::npos,
-             "problem: " + proc.problem());
+      ModelFile ff;
+      ff.name = "free";
+      ff.file = (f / "free.json").string();
+      ff.json = readJson(f / "free.json");
+      ff.kind = findModelKind("image");
+      ModelProblem fp;
+      auto proc = makeImageModel(ff, fp);
+      report("f free H/W: no fixed size",
+             !proc && fp.refused.find("no fixed size") != std::string::npos,
+             "problem: " + fp.refused);
     }
   }
 
@@ -10768,6 +10873,35 @@ static bool test_model_descriptions()
   return ok;
 }
 
+// The table of kinds (docs/ml-models-plan.md R10).
+static bool test_model_kinds()
+{
+  std::cout << "\n--- Testing the table of kinds ---" << std::endl;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  bool one = true, distinct = true, fits = true;
+  std::set<std::string> seen;
+  for (const ModelKind &k : modelKinds())
+  {
+    one = one && ((k.image != nullptr) != (k.points != nullptr));
+    distinct = distinct && seen.insert(k.name).second;
+    fits = fits && nameFits(k.name);
+  }
+  report("every row has exactly one factory", one, std::to_string(modelKinds().size()) + " rows");
+  report("names are distinct", distinct, "");
+  report("names pass nameFits", fits, "");
+  report("findModelKind(\"nope\") is null", findModelKind("nope") == nullptr, "");
+  report("findModelKind(\"movenet\") is its row",
+         findModelKind("movenet") && findModelKind("movenet")->points, "");
+  report("modelKindNames", modelKindNames() == "image, movenet, mediapipe_hand", modelKindNames());
+  return ok;
+}
+
 // Points models (docs/ml-models-plan.md R9): fitting into the input, movenet decoding, instance
 // ids, the cue's events and, when the network is fetched, the real model through CVPipeline.
 static bool test_points_models()
@@ -10821,7 +10955,7 @@ static bool test_points_models()
   // c. inputBlob
   {
     cv::Mat px(1, 1, CV_8UC3, cv::Scalar(10, 20, 30)); // BGR
-    ModelDescription d;
+    NetworkBlock d;
     d.rgb = true;
     d.mean = cv::Vec3d(0, 0, 0);
     d.std = cv::Vec3d(1 / 255.0, 1 / 255.0, 1 / 255.0);
@@ -11039,7 +11173,10 @@ static bool test_points_models()
         [&](AnalysisData d)
         {
           std::lock_guard<std::mutex> lk(mu);
-          latest = d.point_sets.empty() ? PointSet() : d.point_sets[0];
+          latest = PointSet();
+          for (const PointSet &ps : d.point_sets)
+            if (ps.name == "movenet")
+              latest = ps;
           ++results;
           cvar.notify_all();
         });
@@ -11057,9 +11194,10 @@ static bool test_points_models()
       assert(false);
     };
     const auto &models = eng.getPointsModels();
-    report("h a points model movenet, no problem",
-           models.size() == 1 && models[0]->name() == "movenet" && models[0]->problem().empty(),
-           models.empty() ? "none" : models[0]->problem());
+    report("h a points model movenet, built through the table",
+           std::any_of(models.begin(), models.end(),
+                       [](const auto &m) { return m->name() == "movenet"; }),
+           std::to_string(models.size()) + " points models");
     const std::string before = eng.processNames();
     setParam(eng.getStrategyParams(), "/cv/process", "movenet");
     report("h /cv/process \"movenet\" refused", eng.processNames() == before, eng.processNames());
@@ -11067,14 +11205,15 @@ static bool test_points_models()
     report("h /cv/models \"basic\" refused", eng.modelNames() == "none", eng.modelNames());
     setParam(eng.getStrategyParams(), "/cv/models", "movenet");
     report("h /cv/models \"movenet\"", eng.modelNames() == "movenet", eng.modelNames());
-    if (!models.empty())
-    {
-      OSCAtomVector zero;
-      zero.appendValue(0.0f);
-      for (const Parameter &p : models[0]->getParameters())
-        if (p.address == "/cv/movenet/min_score")
-          p.set(zero);
-    }
+    for (const auto &m : models)
+      if (m->name() == "movenet")
+      {
+        OSCAtomVector zero;
+        zero.appendValue(0.0f);
+        for (const Parameter &p : m->getParameters())
+          if (p.address == "/cv/movenet/min_score")
+            p.set(zero);
+      }
 
     cv::Mat bgr(48, 64, CV_8UC3);
     for (int y = 0; y < 48; ++y)
@@ -11128,18 +11267,277 @@ static bool test_points_models()
                           {"decoder", {{"kind", "image"}, {"channel", 1}}},
                           {"source", "file:///x"},
                           {"sha256", "00"}};
-      std::string err;
-      auto d = parseModelDescription(j, t / "sized.json", err);
-      if (!d || ec)
-        report("h size on a fixed input", false, d ? ec.message() : err);
-      else
-      {
-        ProcessorImageModel proc(*d);
-        report("h size on a fixed input is refused",
-               proc.problem().find("\"size\" is given") != std::string::npos,
-               "problem: " + proc.problem());
-      }
+      ModelFile sf;
+      sf.name = "sized";
+      sf.file = (t / "sized.json").string();
+      sf.json = j;
+      sf.kind = findModelKind("image");
+      ModelProblem sp;
+      auto proc = ec ? nullptr : makeImageModel(sf, sp);
+      report("h size on a fixed input is refused",
+             !proc && sp.refused.find("\"size\" is given") != std::string::npos,
+             ec ? ec.message() : "problem: " + sp.refused);
       fs::remove_all(t);
+    }
+  }
+  return ok;
+}
+
+// Every landmark's x, y (0-1, y down) from a MediaPipe .pbtxt: the first 21 pairs after the line
+// "landmarks {" (what follows is world_landmarks).
+static std::vector<cv::Point2f> readExpectedLandmarks(const std::string &path)
+{
+  std::ifstream in(path);
+  std::string line;
+  bool inside = false;
+  std::vector<cv::Point2f> pts;
+  float x = 0;
+  while (std::getline(in, line) && pts.size() < 21)
+  {
+    if (line == "landmarks {")
+      inside = true;
+    else if (inside && line.find("x:") != std::string::npos)
+      x = std::stof(line.substr(line.find("x:") + 2));
+    else if (inside && line.find("y:") != std::string::npos)
+      pts.emplace_back(x, std::stof(line.substr(line.find("y:") + 2)));
+  }
+  return pts;
+}
+
+// The mediapipe_hand kind (docs/ml-models-plan.md R10): its geometry, then the real networks on
+// MediaPipe's own test images.
+static bool test_mediapipe_hand()
+{
+  std::cout << "\n--- Testing mediapipe_hand ---" << std::endl;
+  namespace fs = std::filesystem;
+  bool ok = true;
+  auto report = [&ok](const char *what, bool pass, const std::string &detail)
+  {
+    std::cout << (pass ? "  PASS " : "  FAIL ") << what << ": " << detail << std::endl;
+    if (!pass)
+      ok = false;
+  };
+  auto near = [](double a, double b, double tol = 1e-4) { return std::abs(a - b) < tol; };
+  const float kPi = 3.14159265358979f;
+
+  // a. palmAnchors
+  {
+    const auto a = palmAnchors({192, 192});
+    auto at = [&](size_t i, double x, double y) { return near(a[i].x, x) && near(a[i].y, y); };
+    report("a palmAnchors 192x192",
+           a.size() == 2016 && at(0, 1 / 48., 1 / 48.) && at(1, 1 / 48., 1 / 48.) &&
+               at(2, 3 / 48., 1 / 48.) && at(1151, 47 / 48., 47 / 48.) &&
+               at(1152, 1 / 24., 1 / 24.) && at(1157, 1 / 24., 1 / 24.) &&
+               at(1158, 3 / 24., 1 / 24.) && at(2015, 23 / 24., 23 / 24.),
+           std::to_string(a.size()) + " anchors");
+  }
+
+  // b. decodePalms
+  {
+    std::vector<float> boxes(36, 0.0f);
+    boxes[0] = 19.2f, boxes[1] = -9.6f, boxes[2] = 38.4f, boxes[3] = 57.6f;
+    boxes[4] = 0.0f, boxes[5] = 19.2f;  // keypoint 0
+    boxes[8] = 9.6f, boxes[9] = 0.0f;   // keypoint 2
+    std::vector<float> scores = {0.0f, -1.0f};
+    const std::vector<cv::Point2f> anchors = {{0.5f, 0.5f}, {0.5f, 0.5f}};
+    auto d = decodePalms(boxes.data(), scores.data(), anchors, {192, 192}, 0.5f);
+    report("b decodePalms: one detection, geometry",
+           d.size() == 1 && near(d[0].score, 0.5) && near(d[0].box.x, 0.5) &&
+               near(d[0].box.y, 0.3) && near(d[0].box.width, 0.2) && near(d[0].box.height, 0.3) &&
+               near(d[0].wrist.x, 0.5) && near(d[0].wrist.y, 0.6) && near(d[0].middle.x, 0.55) &&
+               near(d[0].middle.y, 0.5),
+           std::to_string(d.size()) + " detections");
+    scores[1] = 1000.0f;
+    d = decodePalms(boxes.data(), scores.data(), anchors, {192, 192}, 0.5f);
+    report("b decodePalms: score 1000 kept with score 1", d.size() == 2 && near(d[1].score, 1.0),
+           std::to_string(d.size()) + " detections");
+  }
+
+  // c. weightedNms
+  {
+    PalmDetection A{0.9f, {0, 0, 1, 1}, {0, 0}, {0, 0}}, B{0.6f, {0.1f, 0, 1, 1}, {0, 0}, {0, 0}},
+        C{0.8f, {5, 5, 1, 1}, {0, 0}, {0, 0}};
+    const auto m = weightedNms({B, C, A}, 0.3f);
+    report("c weightedNms: two, first merged",
+           m.size() == 2 && near(m[0].score, 0.9) && near(m[0].box.x, 0.04) &&
+               near(m[0].box.x + m[0].box.width, 1.04) && near(m[1].score, 0.8) &&
+               near(m[1].box.x, 5),
+           std::to_string(m.size()) + " detections");
+  }
+
+  // d. uprightRotation
+  {
+    const cv::Point2f o(0, 0);
+    report("d uprightRotation",
+           near(uprightRotation(o, {0, -1}), 0) && near(uprightRotation(o, {1, 0}), kPi / 2) &&
+               near(uprightRotation(o, {-1, 0}), -kPi / 2) &&
+               near(std::abs(uprightRotation(o, {0, 1})), kPi),
+           std::to_string(uprightRotation(o, {0, 1})));
+  }
+
+  // e. rectFromPalm
+  {
+    const HandRect a = rectFromPalm({100, 50, 40, 20}, {120, 70}, {120, 50});
+    const HandRect b = rectFromPalm({100, 50, 40, 20}, {100, 60}, {140, 60});
+    report("e rectFromPalm upright", near(a.rotation, 0) && near(a.centre.x, 120) &&
+                                         near(a.centre.y, 50) && near(a.side, 104),
+           "");
+    report("e rectFromPalm turned right", near(b.rotation, kPi / 2) && near(b.centre.x, 130) &&
+                                              near(b.centre.y, 60) && near(b.side, 104),
+           "");
+  }
+
+  // f. rectFromLandmarks
+  {
+    std::vector<cv::Point2f> p(21, cv::Point2f(1000, 1000));
+    p[0] = {100, 200}, p[1] = {90, 190}, p[2] = {85, 170}, p[3] = {80, 150};
+    p[5] = {80, 120}, p[6] = {80, 100}, p[9] = {100, 110}, p[10] = {100, 90};
+    p[13] = {120, 120}, p[14] = {120, 100}, p[17] = {135, 130}, p[18] = {135, 110};
+    const HandRect a = rectFromLandmarks(p);
+    report("f rectFromLandmarks upright",
+           near(a.rotation, 0, 1e-3) && near(a.centre.x, 107.5, 1e-3) &&
+               near(a.centre.y, 134, 1e-3) && near(a.side, 220, 1e-3),
+           "");
+    std::vector<cv::Point2f> q(21, cv::Point2f(1000, 1000));
+    for (int i : {0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 17, 18})
+      q[i] = rotate(p[i] - p[0], kPi / 2) + p[0];
+    const HandRect b = rectFromLandmarks(q);
+    const cv::Point2f want = rotate(a.centre - p[0], kPi / 2) + p[0];
+    report("f rectFromLandmarks turned by pi/2",
+           near(b.rotation, kPi / 2, 1e-3) && near(b.side, 220, 1e-3) &&
+               near(b.centre.x, want.x, 1e-3) && near(b.centre.y, want.y, 1e-3),
+           "rotation " + std::to_string(b.rotation));
+  }
+
+  // g. cropToFrame
+  {
+    const cv::Matx23f M = cropToFrame({{120, 60}, 104, 0}, 224);
+    auto map = [](const cv::Matx23f &m, float u, float v)
+    { return cv::Point2f(m(0, 0) * u + m(0, 1) * v + m(0, 2), m(1, 0) * u + m(1, 1) * v + m(1, 2)); };
+    const cv::Point2f c = map(M, 112, 112), o = map(M, 0, 0);
+    const cv::Matx23f R = cropToFrame({{120, 60}, 104, kPi / 2}, 224);
+    const cv::Point2f r = map(R, 112, 0);
+    report("g cropToFrame", near(c.x, 120, 1e-3) && near(c.y, 60, 1e-3) && near(o.x, 68, 1e-3) &&
+                                near(o.y, 8, 1e-3) && near(r.x, 172, 1e-3) && near(r.y, 60, 1e-3),
+           "");
+  }
+
+  // h. chooseHands, squareIou
+  {
+    const HandCandidate A{{{100, 100}, 100, 0}, 3}, B{{{110, 100}, 100, 0}, 5},
+        C{{{300, 100}, 100, 0}, -1}, D{{{100, 105}, 100, 0}, -1};
+    auto k4 = chooseHands({A, B}, {C, D}, 4);
+    auto k1 = chooseHands({A, B}, {C, D}, 1);
+    report("h chooseHands max 4: A (3), C (-1)",
+           k4.size() == 2 && k4[0].id == 3 && k4[1].id == -1, std::to_string(k4.size()) + " kept");
+    report("h chooseHands max 1: A", k1.size() == 1 && k1[0].id == 3, "");
+    report("h squareIou(A, B) = 9000 / 11000", near(squareIou(A.rect, B.rect), 9000.0 / 11000.0),
+           std::to_string(squareIou(A.rect, B.rect)));
+  }
+
+  // i. handLabel
+  report("i handLabel", handLabel(0.9998f) == 1 && handLabel(0.004f) == 0 && handLabel(0.5f) == 0,
+         "");
+
+  // j. the real networks on MediaPipe's own test images, when fetched. The images and their
+  // expected landmarks are MediaPipe's test data, not committed: fetch
+  // https://storage.googleapis.com/mediapipe-assets/<file> for pointing_up.jpg, thumb_up.jpg,
+  // pointing_up_landmarks.pbtxt and thumb_up_landmarks.pbtxt into servers/tests/fixtures/mediapipe/.
+  {
+    const char *images[] = {"pointing_up", "thumb_up"};
+    bool present = fs::exists("../models/palm_detection_mediapipe_2023feb.onnx") &&
+                   fs::exists("../models/handpose_estimation_mediapipe_2023feb.onnx");
+    for (const char *n : images)
+      present = present && fs::exists(std::string("fixtures/mediapipe/") + n + ".jpg") &&
+                fs::exists(std::string("fixtures/mediapipe/") + n + "_landmarks.pbtxt");
+    if (!present)
+      report("j hand end to end", true, "SKIP (not fetched)");
+    else
+    {
+      const auto files = findModelFiles({"../models"}, {});
+      const auto it = std::find_if(files.begin(), files.end(),
+                                   [](const ModelFile &f) { return f.name == "mediapipe_hand"; });
+      if (it == files.end())
+        report("j mediapipe_hand description found", false, "");
+      else
+        for (const char *n : images)
+        {
+          const std::string tag = std::string("j ") + n;
+          ModelProblem problem;
+          auto kind = makeMediapipeHand(*it, problem);
+          if (!kind)
+          {
+            report((tag + " loads").c_str(), false, problem.refused);
+            continue;
+          }
+          PointsModel model("mediapipe_hand", std::move(kind));
+          model.setSelected(true);
+          const cv::Mat img = cv::imread(std::string("fixtures/mediapipe/") + n + ".jpg");
+          const cv::UMat frame = img.getUMat(cv::ACCESS_READ);
+          const auto expected =
+              readExpectedLandmarks(std::string("fixtures/mediapipe/") + n + "_landmarks.pbtxt");
+
+          // Per coordinate, as MediaPipe's test compares each field within its margin.
+          auto worstError = [&](const PointSet &s)
+          {
+            double worst = 0;
+            for (size_t k = 0; k < 21 && k < expected.size() && k < s.x.size(); ++k)
+              worst = std::max({worst, (double)std::fabs(s.x[k] - expected[k].x),
+                                (double)std::fabs((1.0f - s.y[k]) - expected[k].y)});
+            return worst;
+          };
+
+          PointSet got;
+          const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+          while (std::chrono::steady_clock::now() < end)
+          {
+            model.offer(frame);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            got = model.latest();
+            if (!got.id.empty())
+              break;
+          }
+          const double first = worstError(got);
+          report((tag + ": one hand, id 0, right, points within 0.03").c_str(),
+                 got.id.size() == 1 && got.id[0] == 0 && got.label.size() == 1 &&
+                     got.label_names[got.label[0]] == "right" &&
+                     got.score[0] >= 0.5f && expected.size() == 21 && first < 0.03,
+                 "instances " + std::to_string(got.id.size()) + ", worst error " +
+                     std::to_string(first) +
+                     (got.score.empty() ? "" : ", presence " + std::to_string(got.score[0])) +
+                     (got.label.empty() ? "" : ", label " + got.label_names[got.label[0]]));
+
+          const auto end2 = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+          bool tracked = true;
+          double worst2 = 0;
+          while (std::chrono::steady_clock::now() < end2)
+          {
+            model.offer(frame);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            const PointSet s = model.latest();
+            tracked = tracked && s.id.size() == 1 && s.id[0] == 0;
+            if (s.id.empty())
+              continue;
+            worst2 = std::max(worst2, worstError(s));
+          }
+          // Cropped from the last landmarks now, which MediaPipe's test (a detection per image)
+          // never checks, so its 0.03 does not carry over: 0.05 (measured 0.019 and 0.030).
+          report((tag + ": still one hand, id 0, points within 0.05").c_str(),
+                 tracked && worst2 < 0.05, "worst error " + std::to_string(worst2));
+          model.stop();
+        }
+
+      // R10's estimate of the cost of copying a 1080p frame off the UMat.
+      cv::UMat big(1080, 1920, CV_8UC3, cv::Scalar(10, 20, 30));
+      cv::Mat copy;
+      big.copyTo(copy);
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int i = 0; i < 50; ++i)
+        big.copyTo(copy);
+      const double ms =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
+          50;
+      std::cout << "  INFO 1920x1080 UMat -> Mat copy: " << ms << " ms (mean of 50)" << std::endl;
     }
   }
   return ok;
@@ -11217,8 +11615,10 @@ int main()
   all_tests_passed &= test_cv_stats_layers(); // Canny's and SEEDS's layers through the pipeline
   all_tests_passed &= test_cv_process_list(); // /cv/process: several processors, one result
   all_tests_passed &= test_cv_shutdown(); // shutdownWorkers with frames queued: all measured
-  all_tests_passed &= test_model_descriptions(); // described image models: parse, blob, scan, load
+  all_tests_passed &= test_model_descriptions(); // described models: parse, blob, scan, load
+  all_tests_passed &= test_model_kinds();        // the table of kinds
   all_tests_passed &= test_points_models();      // points models: fit, decode, ids, events, movenet
+  all_tests_passed &= test_mediapipe_hand();     // mediapipe_hand: geometry, then the real networks
   all_tests_passed &= test_cv_flow_layers(); // DenseFlow layers: units, y flip, div/curl signs
   all_tests_passed &= test_gl_layers();  // layers and fills readback (hidden window)
   all_tests_passed &= test_lua_plot();

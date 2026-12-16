@@ -1,48 +1,6 @@
 #include "cv/models/PointsModel.hpp"
 #include "cv/NearestMatch.hpp"
-#include "params/ParameterHelpers.hpp"
 #include <iostream>
-
-bool movenetOutputFits(const cv::Mat &out, size_t npoints, std::string &why)
-{
-  const int width = (int)(3 * npoints + 5);
-  if (out.dims == 3 && out.size[0] == 1 && out.size[1] >= 1 && out.size[2] == width &&
-      out.depth() == CV_32F)
-    return true;
-  why = "output is " + matShapeStr(out) + "; the movenet decoder takes 1xNx" +
-        std::to_string(width) + " float (" + std::to_string(npoints) + " points)";
-  return false;
-}
-
-PointSet decodeMovenet(const cv::Mat &out, const std::vector<std::string> &points,
-                       const cv::Rect &content, cv::Size net, float min_score)
-{
-  PointSet set;
-  set.point_names = points;
-  const size_t P = points.size();
-  const int rows = out.size[1], width = out.size[2];
-  const float *base = out.ptr<float>();
-  for (int r = 0; r < rows; ++r)
-  {
-    const float *row = base + (size_t)r * width;
-    const float score = row[3 * P + 4];
-    if (score < min_score)
-      continue;
-    set.score.push_back(score);
-    for (size_t k = 0; k < P; ++k)
-    {
-      const cv::Point2f p = inputToImage(content, net, cv::Point2f(row[3 * k + 1], row[3 * k]));
-      set.x.push_back(p.x);
-      set.y.push_back(1.0f - p.y);
-      set.point_score.push_back(row[3 * k + 2]);
-    }
-    const cv::Point2f lo = inputToImage(content, net, cv::Point2f(row[3 * P + 1], row[3 * P]));
-    const cv::Point2f hi = inputToImage(content, net, cv::Point2f(row[3 * P + 3], row[3 * P + 2]));
-    set.box.push_back(
-        cv::Vec4f((lo.x + hi.x) / 2, 1.0f - (lo.y + hi.y) / 2, hi.x - lo.x, hi.y - lo.y));
-  }
-  return set;
-}
 
 void InstanceIds::assign(PointSet &set, double radius)
 {
@@ -80,43 +38,16 @@ void InstanceIds::reset()
   m_prev_id.clear();
 }
 
-PointsModel::PointsModel(ModelDescription d)
-    : m_desc(std::move(d)),
-      m_runner("/cv/" + m_desc.name, m_desc.name, m_desc.model,
-               [this](cv::dnn::Net &net, const std::vector<std::string> &)
-               {
-                 try
-                 {
-                   std::string why;
-                   const std::optional<ModelInput> in = readModelInput(net, m_desc, why);
-                   if (!in)
-                   {
-                     m_problem = why;
-                     return;
-                   }
-                   net.setInput(zeroBlob(*in));
-                   cv::Mat out;
-                   if (!m_runner.forward(net, "", out))
-                   {
-                     m_problem = "the test forward pass failed";
-                     return;
-                   }
-                   if (!movenetOutputFits(out, m_desc.points.size(), why))
-                   {
-                     m_problem = why;
-                     return;
-                   }
-                   m_input = *in;
-                   m_problem.clear();
-                 }
-                 catch (const cv::Exception &e)
-                 {
-                   m_problem = std::string("OpenCV: ") + e.what();
-                 }
-               })
+const std::vector<std::string> &PointsKind::labelNames() const
 {
-  if (m_problem.empty())
-    m_thread = std::thread([this] { threadMain(); });
+  static const std::vector<std::string> none;
+  return none;
+}
+
+PointsModel::PointsModel(std::string name, std::unique_ptr<PointsKind> kind)
+    : m_name(std::move(name)), m_kind(std::move(kind))
+{
+  m_thread = std::thread([this] { threadMain(); });
 }
 
 PointsModel::~PointsModel()
@@ -124,14 +55,9 @@ PointsModel::~PointsModel()
   stop();
 }
 
-const std::string &PointsModel::problem() const
-{
-  return m_problem;
-}
-
 const std::string &PointsModel::name() const
 {
-  return m_desc.name;
+  return m_name;
 }
 
 void PointsModel::setSelected(bool on)
@@ -158,25 +84,24 @@ void PointsModel::offer(const cv::UMat &frame)
     if (m_stopping || !m_selected)
       return;
   }
-  if (!m_problem.empty() || frame.empty())
+  if (frame.empty())
     return;
   if (frame.type() != CV_8UC3)
   {
     const auto now = std::chrono::steady_clock::now();
     if (now - m_camera_warn >= std::chrono::seconds(1))
     {
-      std::cerr << "\033[1;33m[" << m_desc.name << "] frame is not 8-bit BGR\033[0m" << std::endl;
+      std::cerr << "\033[1;33m[" << m_name << "] frame is not 8-bit BGR\033[0m" << std::endl;
       m_camera_warn = now;
     }
     return;
   }
-  const cv::Rect content = fitContent(m_desc.pad, frame.size(), m_input.size);
-  cv::Mat fitted = fitImage(frame, m_desc.pad, m_input.size);
+  PreparedFrame prepared = m_kind->prepare(frame);
   {
     std::lock_guard<std::mutex> lock(m_lock);
     if (m_stopping || !m_selected)
       return;
-    m_pending = Pending{std::move(fitted), content, m_generation};
+    m_pending = Pending{std::move(prepared), m_generation};
   }
   m_wake.notify_one();
 }
@@ -187,8 +112,9 @@ PointSet PointsModel::latest() const
   if (m_latest)
     return *m_latest;
   PointSet empty;
-  empty.name = m_desc.name;
-  empty.point_names = m_desc.points;
+  empty.name = m_name;
+  empty.point_names = m_kind->pointNames();
+  empty.label_names = m_kind->labelNames();
   return empty;
 }
 
@@ -206,6 +132,15 @@ void PointsModel::stop()
 
 void PointsModel::threadMain()
 {
+  auto warn = [&](const std::string &what)
+  {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_model_warn >= std::chrono::seconds(1))
+    {
+      std::cerr << "\033[1;33m[" << m_name << "] " << what << "\033[0m" << std::endl;
+      m_model_warn = now;
+    }
+  };
   for (;;)
   {
     Pending pending;
@@ -219,49 +154,27 @@ void PointsModel::threadMain()
     }
     if (pending.generation != m_history_generation)
     {
-      m_ids.reset();
+      m_kind->reset();
       m_history_generation = pending.generation;
     }
 
     std::optional<PointSet> result;
-    m_runner.tryRun(
-        [&](cv::dnn::Net &net)
-        {
-          try
-          {
-            net.setInput(inputBlob(pending.fitted, m_desc, m_input));
-            cv::Mat out;
-            if (!m_runner.forward(net, "", out))
-              return;
-            std::string why;
-            if (!movenetOutputFits(out, m_desc.points.size(), why))
-            {
-              const auto now = std::chrono::steady_clock::now();
-              if (now - m_model_warn >= std::chrono::seconds(1))
-              {
-                std::cerr << "\033[1;33m[" << m_desc.name << "] " << why << "\033[0m" << std::endl;
-                m_model_warn = now;
-              }
-              return;
-            }
-            result = decodeMovenet(out, m_desc.points, pending.content, m_input.size,
-                                   m_min_score.load());
-          }
-          catch (const cv::Exception &e)
-          {
-            const auto now = std::chrono::steady_clock::now();
-            if (now - m_model_warn >= std::chrono::seconds(1))
-            {
-              std::cerr << "\033[1;33m[" << m_desc.name << "] OpenCV: " << e.what() << "\033[0m"
-                        << std::endl;
-              m_model_warn = now;
-            }
-          }
-        });
+    try
+    {
+      std::string why;
+      result = m_kind->run(pending.frame, why);
+      if (!result && !why.empty())
+        warn(why);
+    }
+    catch (const cv::Exception &e)
+    {
+      warn(std::string("OpenCV: ") + e.what());
+    }
     if (!result)
       continue;
-    result->name = m_desc.name;
-    m_ids.assign(*result, m_track_radius.load());
+    result->name = m_name;
+    result->point_names = m_kind->pointNames();
+    result->label_names = m_kind->labelNames();
     std::lock_guard<std::mutex> lock(m_lock);
     if (pending.generation == m_generation && m_selected && !m_stopping)
       m_latest = std::move(result);
@@ -270,12 +183,5 @@ void PointsModel::threadMain()
 
 std::vector<Parameter> PointsModel::getParameters()
 {
-  return {param::Float("/cv/" + m_desc.name + "/min_score",
-                       "Instances of " + m_desc.name + " scoring under this are not reported.",
-                       m_min_score, 0.0f, 1.0f),
-          param::Float("/cv/" + m_desc.name + "/track_radius",
-                       "How far an instance of " + m_desc.name +
-                           " may move from one result to the next and keep its id (0-1 of the "
-                           "frame, as /cv/track_radius).",
-                       m_track_radius, 0.0f, 1.0f)};
+  return m_kind->parameters();
 }

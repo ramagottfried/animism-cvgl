@@ -19,11 +19,19 @@
       "nanoKONTROL2": "lua-lib/midi/nanoKONTROL2.lua"
     }
   },
+  "screen": {
+    "views": [
+      {
+        "name": "cvgl",
+        "flip": "x"
+      }
+    ]
+  },
   "cameras": [
     {
       "type": "cv",
       "id": 1,
-      "flip": "x"
+      "flip": "none"
     }
   ]
 }

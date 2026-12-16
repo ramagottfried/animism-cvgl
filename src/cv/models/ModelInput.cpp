@@ -3,7 +3,7 @@
 #include <opencv2/core/check.hpp>
 #include <opencv2/imgproc.hpp>
 
-std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const ModelDescription &d,
+std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const NetworkBlock &b, bool nhwcAllowed,
                                          std::string &why)
 {
   cv::Ptr<cv::dnn::Graph> graph = net.getMainGraph();
@@ -25,7 +25,7 @@ std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const ModelDescripti
   }
   else if (s.size() == 4 && (s[0] == 1 || s[0] < 0) && s[3] == 3)
   {
-    if (d.kind == ModelDescription::Kind::Image)
+    if (!nhwcAllowed)
     {
       why = "input is NHWC " + shapeStr(s) + "; an image model takes NCHW";
       return std::nullopt;
@@ -42,7 +42,7 @@ std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const ModelDescripti
 
   if (H > 0 && W > 0)
   {
-    if (d.size)
+    if (b.size)
     {
       why = "\"size\" is given, but the network's input is fixed at " + std::to_string(W) + "x" +
             std::to_string(H);
@@ -52,19 +52,19 @@ std::optional<ModelInput> readModelInput(cv::dnn::Net &net, const ModelDescripti
   }
   else
   {
-    if (!d.size)
+    if (!b.size)
     {
       why = "input " + shapeStr(s) +
             " has no fixed size; the description needs \"size\": [width, height]";
       return std::nullopt;
     }
-    if ((W > 0 && W != d.size->width) || (H > 0 && H != d.size->height))
+    if ((W > 0 && W != b.size->width) || (H > 0 && H != b.size->height))
     {
-      why = "\"size\" " + std::to_string(d.size->width) + "x" + std::to_string(d.size->height) +
+      why = "\"size\" " + std::to_string(b.size->width) + "x" + std::to_string(b.size->height) +
             " does not fit the network's input " + shapeStr(s);
       return std::nullopt;
     }
-    in.size = *d.size;
+    in.size = *b.size;
   }
 
   const int depth = a.type < 0 ? -1 : CV_MAT_DEPTH(a.type);
@@ -110,9 +110,9 @@ cv::Mat fitImage(cv::InputArray image, bool pad, cv::Size net)
   return fitted;
 }
 
-cv::Mat inputBlob(const cv::Mat &fitted, const ModelDescription &d, const ModelInput &in)
+cv::Mat inputBlob(const cv::Mat &fitted, const NetworkBlock &b, const ModelInput &in)
 {
-  cv::dnn::Image2BlobParams p = imageBlobParams(d, in.size);
+  cv::dnn::Image2BlobParams p = imageBlobParams(b, in.size);
   if (in.nhwc)
     p.datalayout = cv::DNN_LAYOUT_NHWC;
   cv::Mat blob = cv::dnn::blobFromImageWithParams(fitted, p);

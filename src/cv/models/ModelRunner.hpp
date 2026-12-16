@@ -62,6 +62,10 @@ public:
   /// threw.
   bool forward(cv::dnn::Net &net, const std::string &output, cv::Mat &out);
 
+  /// Every output of the network in its order: net.forward(outs,
+  /// net.getUnconnectedOutLayersNames()). False, with the same warning as forward, if it threw.
+  bool forwardAll(cv::dnn::Net &net, std::vector<cv::Mat> &outs);
+
   /// Calls fn with the network locked (waiting for a load to finish) and the output names.
   void withOutputs(const std::function<void(const std::vector<std::string> &)> &fn);
 

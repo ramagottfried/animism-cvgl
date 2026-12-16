@@ -10,7 +10,11 @@ Step 3 designed in chat 2026-12-15 (R9; worker spec `.claude/ml-step3-spec.md`) 
 built at the end of R9), run on a camera in lua_core 2026-12-15 (the skeleton follows the
 person; head, torso and arms drawn). Step 4 (hands, and a table of model kinds with a guide to
 adding one) designed in chat 2026-12-15 and 16 (R10); worker spec `.claude/ml-step4-spec.md`, its
-implementation decisions approved in chat 2026-12-16; not built. Each model gets a manual
+implementation decisions approved in chat 2026-12-16; built 2026-12-16 (the table of kinds,
+`PointsKind`, `models/mediapipe_hand.json`, `analysis:instance_label`, `docs/adding-a-model.md`;
+notes as built at the end of R10), run on a camera in lua_core 2026-12-16 (tracking holds the
+hand; left/right reversed by the camera's flip, so `proj/ml-dev` now mirrors the view instead, not
+yet re-checked on camera). Face mesh is next, with its own design round. Each model gets a manual
 test cue in `proj/ml-dev/`. The items under Open were not
 discussed unless they say so.
 
@@ -483,6 +487,34 @@ Read for the spec, 2026-12-16 (MediaPipe sources on GitHub, master):
   corner with no hand, 0.014 on black: already a probability), `Identity_2` the handedness
   (`pointing_up` 0.9998, `Right` as MediaPipe expects; the same crop mirrored 0.004), `Identity_3`
   the world landmarks (~0.02, metres).
+
+As built, 2026-12-16 (details the spec left open, settled while auditing):
+
+- `forwardAll` in C++ gives the same order as Python: the landmark network `Identity`,
+  `Identity_1`, `Identity_2`, `Identity_3` (landmarks, presence, handedness, world), the palm
+  detector `Identity`, `Identity_1`.
+- Load refusals the spec did not name: a landmark input that is not square (the crop is S x S), and
+  presence or handedness outputs that are not float. `MediapipeHandKind::problem()` returns by value
+  (it joins the two networks' problems).
+- An OpenCV exception partway through the landmark loop puts the id counter back, as a failed
+  forward pass does, so an id is spent only on a reported hand in that case too.
+- Test j measures error per coordinate, as MediaPipe's own test does (`kLandmarksAbsMargin` 0.03,
+  x and y compared separately, `hand_landmarker_test.cc`). Measured: `pointing_up` presence 0.9956,
+  worst 0.0104 on the first result (found by the detector), 0.0185 over 0.5 s of tracked frames;
+  `thumb_up` 0.9948, 0.0279, 0.0302. Both `right`, both kept id 0. The first result is checked at
+  0.03; the tracked frames at 0.05, decided in chat 2026-12-16: MediaPipe's test runs a detection
+  per image and never checks a crop made from the last landmarks, so its margin has no counterpart
+  there. Not measured: whether the black border of a crop past the frame edge (MediaPipe's border
+  not known) accounts for the difference.
+- Copying a 1920x1080 8UC3 `UMat` into a `cv::Mat` (`prepare`): 0.44 ms, mean of 50 (estimated
+  ~1 ms above).
+- No other lists of description keys or kinds in `docs/` outside this file.
+- On camera (2026-12-16) left and right came out reversed: `proj/ml-dev/config.json` flipped the
+  camera (`"x"`, applied before analysis), so the network saw a mirror image. Not a fault in the
+  label. Decided in chat: mirror the display, not the camera. `proj/ml-dev` now has camera `flip`
+  `"none"` and a view with `flip: "x"`; the rule (analysis describes the frame as CV gets it) is in
+  `docs/adding-a-model.md`. Rejected: kinds swapping labels and points by the camera's flip (an
+  engine change to `PointsKind` for a setup choice), and a note in the docs alone.
 
 ## Order
 

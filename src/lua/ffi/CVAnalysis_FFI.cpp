@@ -296,6 +296,19 @@ static int l_analysis_instance_score(lua_State* L) {
     return 1;
 }
 
+// The label's name, or nil when the set has no labels or i is out of range.
+static int l_analysis_instance_label(lua_State* L) {
+    const AnalysisData* data = check_analysis_data(L);
+    const PointSet* set = check_point_set(L, data);
+    const lua_Integer i = luaL_checkinteger(L, 3) - 1;
+    if (set && !set->label_names.empty() && i >= 0 && (size_t)i < set->label.size() &&
+        set->label[i] >= 0 && (size_t)set->label[i] < set->label_names.size())
+        lua_pushstring(L, set->label_names[set->label[i]].c_str());
+    else
+        lua_pushnil(L);
+    return 1;
+}
+
 static int l_analysis_box(lua_State* L) {
     const AnalysisData* data = check_analysis_data(L);
     const PointSet* set = check_point_set(L, data);
@@ -359,6 +372,7 @@ static const struct luaL_Reg analysis_methods[] = {
     { "point_score", [](lua_State* L) -> int { return point_value(L, &PointSet::point_score); }},
     { "instance_id", l_analysis_instance_id },
     { "instance_score", l_analysis_instance_score },
+    { "instance_label", l_analysis_instance_label },
     { "box", l_analysis_box },
     { "instances_started",
       [](lua_State* L) -> int { return instance_list(L, &PointSet::started_idx); }},

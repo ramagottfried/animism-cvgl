@@ -1,6 +1,8 @@
 #include "cv/models/ModelDescription.hpp"
+#include "cv/models/ModelKinds.hpp"
 #include "utils/NameRule.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -10,9 +12,6 @@ using nlohmann::json;
 
 namespace
 {
-const char *const kKeys[] = {"model", "color", "mean", "std", "fit", "decoder", "source", "sha256"};
-const char *const kOptionalKeys[] = {"size"};
-
 bool isNumber(const json &v)
 {
   return v.is_number();
@@ -42,188 +41,209 @@ bool hasSuffix(const std::string &s, const std::string &suffix)
   return s.size() > suffix.size() &&
          s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
+
+bool listed(const std::vector<std::string> &keys, const std::string &k)
+{
+  return std::find(keys.begin(), keys.end(), k) != keys.end();
+}
 } // namespace
 
-std::optional<ModelDescription> parseModelDescription(const json &j, const fs::path &file,
-                                                      std::string &error)
+bool parseNetworkBlock(const json &obj, const std::string &where, bool withFit,
+                       const std::vector<std::string> &others, const ModelFile &f,
+                       NetworkBlock &out, std::string &error)
+{
+  if (!obj.is_object())
+  {
+    error = where.empty() ? "the file is not a JSON object"
+                          : "\"" + where.substr(0, where.size() - 1) + "\" must be an object";
+    return false;
+  }
+  std::vector<std::string> required = {"model", "color", "mean", "std", "source", "sha256"};
+  if (withFit)
+    required.push_back("fit");
+  for (const std::string &k : required)
+    if (!obj.contains(k))
+    {
+      error = "missing key \"" + where + k + "\"";
+      return false;
+    }
+  for (auto it = obj.begin(); it != obj.end(); ++it)
+    if (!listed(required, it.key()) && !listed(others, it.key()) && it.key() != "size")
+    {
+      error = "unknown key \"" + where + it.key() + "\"";
+      return false;
+    }
+
+  NetworkBlock b;
+
+  if (!obj["model"].is_string())
+  {
+    error = "\"" + where + "model\" must be a string";
+    return false;
+  }
+  const std::string model = obj["model"].get<std::string>();
+  if (model.find('/') != std::string::npos ||
+      !(hasSuffix(model, ".onnx") || hasSuffix(model, ".tflite")))
+  {
+    error = "\"" + where + "model\" \"" + model +
+            "\" must be a plain file name ending .onnx or .tflite";
+    return false;
+  }
+
+  if (!obj["color"].is_string() || (obj["color"] != "rgb" && obj["color"] != "bgr"))
+  {
+    error = "\"" + where + "color\" must be \"rgb\" or \"bgr\"";
+    return false;
+  }
+  b.rgb = obj["color"] == "rgb";
+
+  if (!readTriplet(obj["mean"], b.mean))
+  {
+    error = "\"" + where + "mean\" must be a number or an array of 3 numbers";
+    return false;
+  }
+  if (!readTriplet(obj["std"], b.std))
+  {
+    error = "\"" + where + "std\" must be a number or an array of 3 numbers";
+    return false;
+  }
+  for (int c = 0; c < 3; ++c)
+    if (!(b.std[c] > 0))
+    {
+      error = "\"" + where + "std\" values must be greater than 0";
+      return false;
+    }
+
+  if (withFit)
+  {
+    if (!obj["fit"].is_string() || (obj["fit"] != "stretch" && obj["fit"] != "pad"))
+    {
+      error = "\"" + where + "fit\" must be \"stretch\" or \"pad\"";
+      return false;
+    }
+    b.pad = obj["fit"] == "pad";
+  }
+
+  if (obj.contains("size"))
+  {
+    const json &sz = obj["size"];
+    if (!sz.is_array() || sz.size() != 2 || !sz[0].is_number_integer() ||
+        !sz[1].is_number_integer() || sz[0].get<long long>() <= 0 || sz[1].get<long long>() <= 0)
+    {
+      error = "\"" + where + "size\" must be [width, height], two integers > 0";
+      return false;
+    }
+    b.size = cv::Size(sz[0].get<int>(), sz[1].get<int>());
+  }
+
+  if (!obj["source"].is_string())
+  {
+    error = "\"" + where + "source\" must be a string";
+    return false;
+  }
+  if (!obj["sha256"].is_string())
+  {
+    error = "\"" + where + "sha256\" must be a string";
+    return false;
+  }
+
+  b.model = fs::absolute(fs::path(f.file).parent_path() / model).lexically_normal().string();
+  out = std::move(b);
+  return true;
+}
+
+bool checkDecoderKeys(const json &decoder, const std::vector<std::string> &required,
+                      std::string &error)
+{
+  for (const std::string &k : required)
+    if (!decoder.contains(k))
+    {
+      error = "missing key \"decoder." + k + "\"";
+      return false;
+    }
+  for (auto it = decoder.begin(); it != decoder.end(); ++it)
+    if (it.key() != "kind" && !listed(required, it.key()))
+    {
+      error = "unknown key \"decoder." + it.key() + "\"";
+      return false;
+    }
+  return true;
+}
+
+bool parseNames(const json &v, const std::string &key, std::vector<std::string> &out,
+                std::string &error)
+{
+  const std::string why = "\"" + key + "\" must be a non-empty list of distinct names ([a-z0-9_]+)";
+  if (!v.is_array() || v.empty())
+  {
+    error = why;
+    return false;
+  }
+  std::vector<std::string> names;
+  for (const json &p : v)
+  {
+    if (!p.is_string() || !nameFits(p.get<std::string>()) ||
+        std::find(names.begin(), names.end(), p.get<std::string>()) != names.end())
+    {
+      error = why + (p.is_string() ? ": \"" + p.get<std::string>() + "\"" : "");
+      return false;
+    }
+    names.push_back(p.get<std::string>());
+  }
+  out = std::move(names);
+  return true;
+}
+
+const ModelKind *checkDecoderKind(const json &j, std::string &error)
 {
   if (!j.is_object())
   {
     error = "the file is not a JSON object";
-    return std::nullopt;
+    return nullptr;
   }
-  for (const char *k : kKeys)
-    if (!j.contains(k))
-    {
-      error = std::string("missing key \"") + k + "\"";
-      return std::nullopt;
-    }
-  for (auto it = j.begin(); it != j.end(); ++it)
-    if (std::none_of(std::begin(kKeys), std::end(kKeys),
-                     [&](const char *k) { return it.key() == k; }) &&
-        std::none_of(std::begin(kOptionalKeys), std::end(kOptionalKeys),
-                     [&](const char *k) { return it.key() == k; }))
-    {
-      error = "unknown key \"" + it.key() + "\"";
-      return std::nullopt;
-    }
-
-  ModelDescription d;
-
-  if (!j["model"].is_string())
+  if (!j.contains("decoder"))
   {
-    error = "\"model\" must be a string";
-    return std::nullopt;
+    error = "missing key \"decoder\"";
+    return nullptr;
   }
-  const std::string model = j["model"].get<std::string>();
-  if (model.find('/') != std::string::npos ||
-      !(hasSuffix(model, ".onnx") || hasSuffix(model, ".tflite")))
-  {
-    error = "\"model\" \"" + model + "\" must be a plain file name ending .onnx or .tflite";
-    return std::nullopt;
-  }
-
-  if (!j["color"].is_string() || (j["color"] != "rgb" && j["color"] != "bgr"))
-  {
-    error = "\"color\" must be \"rgb\" or \"bgr\"";
-    return std::nullopt;
-  }
-  d.rgb = j["color"] == "rgb";
-
-  if (!readTriplet(j["mean"], d.mean))
-  {
-    error = "\"mean\" must be a number or an array of 3 numbers";
-    return std::nullopt;
-  }
-  if (!readTriplet(j["std"], d.std))
-  {
-    error = "\"std\" must be a number or an array of 3 numbers";
-    return std::nullopt;
-  }
-  for (int c = 0; c < 3; ++c)
-    if (!(d.std[c] > 0))
-    {
-      error = "\"std\" values must be greater than 0";
-      return std::nullopt;
-    }
-
-  if (!j["fit"].is_string() || (j["fit"] != "stretch" && j["fit"] != "pad"))
-  {
-    error = "\"fit\" must be \"stretch\" or \"pad\"";
-    return std::nullopt;
-  }
-  d.pad = j["fit"] == "pad";
-
-  if (j.contains("size"))
-  {
-    const json &sz = j["size"];
-    if (!sz.is_array() || sz.size() != 2 || !sz[0].is_number_integer() ||
-        !sz[1].is_number_integer() || sz[0].get<long long>() <= 0 || sz[1].get<long long>() <= 0)
-    {
-      error = "\"size\" must be [width, height], two integers > 0";
-      return std::nullopt;
-    }
-    d.size = cv::Size(sz[0].get<int>(), sz[1].get<int>());
-  }
-
   const json &dec = j["decoder"];
   if (!dec.is_object())
   {
     error = "\"decoder\" must be an object";
-    return std::nullopt;
+    return nullptr;
   }
   if (!dec.contains("kind"))
   {
     error = "missing key \"decoder.kind\"";
-    return std::nullopt;
+    return nullptr;
   }
-  if (!dec["kind"].is_string() || (dec["kind"] != "image" && dec["kind"] != "movenet"))
-  {
+  const ModelKind *kind =
+      dec["kind"].is_string() ? findModelKind(dec["kind"].get<std::string>()) : nullptr;
+  if (!kind)
     error = "decoder.kind \"" +
             (dec["kind"].is_string() ? dec["kind"].get<std::string>() : dec["kind"].dump()) +
-            "\": known kinds: image, movenet";
-    return std::nullopt;
-  }
-  d.kind =
-      dec["kind"] == "movenet" ? ModelDescription::Kind::Movenet : ModelDescription::Kind::Image;
-  const char *const kindKey = d.kind == ModelDescription::Kind::Movenet ? "points" : "channel";
-  if (!dec.contains(kindKey))
-  {
-    error = std::string("missing key \"decoder.") + kindKey + "\"";
-    return std::nullopt;
-  }
-  for (auto it = dec.begin(); it != dec.end(); ++it)
-    if (it.key() != "kind" && it.key() != kindKey)
-    {
-      error = "unknown key \"decoder." + it.key() + "\"";
-      return std::nullopt;
-    }
-  if (d.kind == ModelDescription::Kind::Image)
-  {
-    if (!dec["channel"].is_number_integer() || dec["channel"].get<long long>() < 0)
-    {
-      error = "\"decoder.channel\" must be an integer >= 0";
-      return std::nullopt;
-    }
-    d.channel = dec["channel"].get<int>();
-  }
-  else
-  {
-    const json &pts = dec["points"];
-    const char *const why = "\"decoder.points\" must be a non-empty list of distinct names "
-                            "([a-z0-9_]+)";
-    if (!pts.is_array() || pts.empty())
-    {
-      error = why;
-      return std::nullopt;
-    }
-    for (const json &p : pts)
-    {
-      if (!p.is_string() || !nameFits(p.get<std::string>()) ||
-          std::find(d.points.begin(), d.points.end(), p.get<std::string>()) != d.points.end())
-      {
-        error = std::string(why) + (p.is_string() ? ": \"" + p.get<std::string>() + "\"" : "");
-        return std::nullopt;
-      }
-      d.points.push_back(p.get<std::string>());
-    }
-  }
-
-  if (!j["source"].is_string())
-  {
-    error = "\"source\" must be a string";
-    return std::nullopt;
-  }
-  if (!j["sha256"].is_string())
-  {
-    error = "\"sha256\" must be a string";
-    return std::nullopt;
-  }
-
-  d.name = file.stem().string();
-  d.file = file.string();
-  d.model = fs::absolute(file.parent_path() / model).lexically_normal().string();
-  return d;
+            "\": known kinds: " + modelKindNames();
+  return kind;
 }
 
-cv::dnn::Image2BlobParams imageBlobParams(const ModelDescription &d, cv::Size netSize)
+cv::dnn::Image2BlobParams imageBlobParams(const NetworkBlock &b, cv::Size netSize)
 {
   // blobFromImageWithParams applies mean[i] and scalefactor[i] to the OUTPUT channel i, after the
   // swap, so the description's triplet (in the network's channel order) passes through as is.
   cv::Scalar scale, mean;
   for (int c = 0; c < 3; ++c)
   {
-    scale[c] = 1.0 / (255.0 * d.std[c]);
-    mean[c] = 255.0 * d.mean[c];
+    scale[c] = 1.0 / (255.0 * b.std[c]);
+    mean[c] = 255.0 * b.mean[c];
   }
-  return cv::dnn::Image2BlobParams(scale, netSize, mean, d.rgb, CV_32F, cv::DNN_LAYOUT_NCHW,
+  return cv::dnn::Image2BlobParams(scale, netSize, mean, b.rgb, CV_32F, cv::DNN_LAYOUT_NCHW,
                                    cv::dnn::DNN_PMODE_NULL, cv::Scalar(), cv::INTER_LINEAR);
 }
 
-std::vector<ModelDescription> findModelDescriptions(const std::vector<std::string> &folders,
-                                                    const std::set<std::string> &taken)
+std::vector<ModelFile> findModelFiles(const std::vector<std::string> &folders,
+                                      const std::set<std::string> &taken)
 {
-  std::vector<ModelDescription> found;
+  std::vector<ModelFile> found;
   std::map<std::string, std::string> claimed; // name -> the file that has it
   for (const std::string &folder : folders)
   {
@@ -288,13 +308,13 @@ std::vector<ModelDescription> findModelDescriptions(const std::vector<std::strin
       // Claimed before it is checked: a refused description is not replaced by a later folder's.
       claimed[name] = file.string();
       std::string error;
-      std::optional<ModelDescription> d = parseModelDescription(j, file, error);
-      if (!d)
+      const ModelKind *kind = checkDecoderKind(j, error);
+      if (!kind)
       {
         refuse(error);
         continue;
       }
-      found.push_back(std::move(*d));
+      found.push_back(ModelFile{name, file.string(), std::move(j), kind});
     }
   }
   return found;
