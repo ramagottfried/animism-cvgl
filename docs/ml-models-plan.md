@@ -8,8 +8,10 @@ notes as built at the end of R8), run on a camera in lua_core 2026-12-15 (both t
 Step 3 designed in chat 2026-12-15 (R9; worker spec `.claude/ml-step3-spec.md`) and built
 2026-12-15 (`PointsModel`, `/cv/models`, `models/movenet.json`, the point-set Lua methods; notes as
 built at the end of R9), run on a camera in lua_core 2026-12-15 (the skeleton follows the
-person; head, torso and arms drawn). Step 4
-not started. Each model gets a manual test cue in `proj/ml-dev/`. The items under Open were not
+person; head, torso and arms drawn). Step 4 (hands, and a table of model kinds with a guide to
+adding one) designed in chat 2026-12-15 and 16 (R10); worker spec `.claude/ml-step4-spec.md`, its
+implementation decisions approved in chat 2026-12-16; not built. Each model gets a manual
+test cue in `proj/ml-dev/`. The items under Open were not
 discussed unless they say so.
 
 ## Scope (chat, 2026-12-14)
@@ -322,7 +324,7 @@ Agreed in chat, all as recommended:
 - Smaller: `/cv/track/reset` stays contours-only. The inspector shows each set's instance count.
   The test cue `proj/ml-dev/movenet-test.lua` draws the first person's skeleton with `lua_shape`.
 
-Settled while writing the spec, not discussed in chat:
+Settled while writing the spec, not discussed in chat before the build; approved in chat 2026-12-15:
 
 - `num_points(set)`, for a loop over every point (R2 has only `point_index`).
 - A frame with no point sets at all (no CV: `lua_cli`, no camera, a tick between a processor change
@@ -358,6 +360,129 @@ As built, 2026-12-15 (details the spec left open, settled while auditing):
 - The test cue's skeleton is one path, out and back along each limb; `line_extrude.vs` averaged
   the two directions at each corner, which is zero at a reversal (undefined in GLSL). It now takes
   the incoming direction there.
+
+### R10. Step 4: two-stage hands, and a table of kinds (chat, 2026-12-15 and 16)
+
+Hands, agreed in chat 2026-12-15, all as recommended:
+
+- **Scope.** Hands now. Face mesh after, with a short design round of its own on the same
+  two-stage code (another detector, its anchors, its rotation points).
+- **Model.** opencv_zoo's `palm_detection_mediapipe_2023feb.onnx` (detector) and
+  `handpose_estimation_mediapipe_2023feb.onnx` (landmarks), both Apache 2.0 (their folders'
+  LICENSE). `models/mediapipe_hand.json`, so the set is `"mediapipe_hand"`.
+- **Frame.** The crop is known only on the model thread, so this kind's `offer()` hands the thread
+  a full-resolution copy of the frame (~6 MB at 1080p, to be measured). MoveNet keeps fitting on the
+  camera thread.
+- **Tracking, MediaPipe's rule** (`hand_landmark_tracking_cpu.pbtxt`; opencv_zoo's demo runs the
+  detector on every frame and does not track). Each tracked hand is cropped from its previous
+  landmarks. The detector runs only when fewer than `max_instances` hands are tracked. A detection
+  overlapping a tracked hand is dropped; of two tracked hands that come to overlap, the newer is
+  dropped.
+- **Identity from tracking.** A hand cropped from the last result's hand keeps its id; a detected
+  one gets the next. Ids are never reused (R9), so `CueRunner`'s events are unchanged. No
+  `track_radius` for this kind.
+- **Crop geometry, MediaPipe's constants.** From a palm: rotated so wrist (palm point 0) to
+  middle-finger base (palm point 2) is upright, scaled 2.6, shifted up 0.5, square on the long side.
+  From landmarks: scaled 2.0, shifted up 0.1, square on the long side. One `warpAffine` from the frame
+  into the 224×224 input. Points map back to 0-1 of the frame, y up, not clamped.
+- **Anchors** are generated in C++ from MediaPipe's SSD anchor options; the boot pass checks the
+  outputs are 2016 × 18 and 2016 × 1.
+- **Settings.** `/cv/<name>/max_instances` (2); `/cv/<name>/min_score` (hand presence, 0.5: below
+  it a hand is not reported and stops being tracked, as MoveNet's `min_score` means); and
+  `/cv/<name>/detect_score` (the palm detector, 0.5). MediaPipe's defaults; opencv_zoo's demo uses
+  0.9 and 0.6.
+- **Lua.** Points as in step 3. `point_score` is the hand's presence for every point (the model
+  gives none per point). `box` is the points' extent. `analysis:instance_label(set, i)` works for
+  any set: `"left"` / `"right"` for a hand, nil for a set with no labels. Handedness is reported as
+  the hand appears in the analysed frame, as MoveNet reports `left_wrist`. MediaPipe's label
+  already does that, so it is not inverted (chat 2026-12-16, replacing an inversion reasoned from
+  MediaPipe's mirrored-image note: `pointing_up.jpg` shows the palm side of a hand that appears as a
+  right hand, the landmark network scores it 0.9998 `Right`, and MediaPipe's test expects `Right`).
+  The test cue checks it on camera. z and world points stay Open.
+- **Test cue** `proj/ml-dev/mediapipe-hand-test.lua`: each hand's skeleton with `lua_shape`,
+  coloured by label.
+
+The table of kinds and the guide, agreed in chat 2026-12-16, so that a colleague can add a model
+kind of his own without editing shared files:
+
+- **One table of kinds.** A row is a kind name, the setting it feeds (`/cv/process` or
+  `/cv/models`) and its factory. `loadModels` dispatches through it; an unknown kind is refused,
+  listing the table. A table and not self-registration: `libcvgl` is a static library, and the
+  linker drops a self-registering object file nothing refers to.
+- **Each kind parses its own description.** The central parser checks the name and
+  `decoder.kind`; helpers parse a network block (`model`, `color`, `mean`, `std`, `fit`, `size`).
+  The `Kind` enum and the per-kind fields of `ModelDescription` go.
+- **`PointsModel` keeps the selection, newest-wins, the thread and the newest result.** A points
+  kind plugs in `prepare` (camera thread), `run` (model thread), `reset` and its parameters, and
+  gives ids that are never reused within its set. `InstanceIds` stays for a kind that matches by
+  position.
+- **The fetch script fetches every block with a `model` key**, at the top level or one level
+  down, so a kind with block names of its own needs no change there. The hand description has a
+  `detector` and a `landmarks` block; `fit` is in the detector's only.
+- **MoveNet and the image kind move onto the table.**
+- **A guide, `docs/adding-a-model.md`**, written with step 4: the three levels (a description for
+  a kind that exists; a new kind in C++; a new result shape, an engine change), the interface, the
+  id rule, and MoveNet and the hand as worked examples.
+
+Raised in chat 2026-12-16 in answer to a question, not discussed further: **names are data,
+values are code.** Point names (`decoder.points`) and label names (`decoder.labels`, the hand's
+`["left", "right"]`) come from the description, and Lua reads them through the set, so a new
+model of an existing kind needs no FFI change. `instance_label` is step 4's one FFI addition. A new
+kind of value (z, visibility) is still one (Open, values by name).
+
+Settled while writing the spec (`.claude/ml-step4-spec.md`), approved in chat 2026-12-16:
+
+- A table row has two factory slots, `image` (`/cv/process`, an `ICVProcessor`) and `points`
+  (`/cv/models`, a `PointsKind`), exactly one set; which one is set is the setting the kind feeds,
+  so there is no separate field for it.
+- The folder scan refuses a bad name, bad JSON or an unknown `decoder.kind`; a kind's own key
+  refusals come from its factory at load. Same red line, same point in boot.
+- `ModelRunner::forwardAll` gives every output of a network. The palm detector's two outputs are
+  told apart by width, the landmark network's by their order (measured as MediaPipe's).
+- The landmark crop is filled black past the frame edge, as the detector's padding is. Not checked
+  against MediaPipe.
+- Detections only fill free slots up to `max_instances` (1-8); MediaPipe can briefly exceed
+  `num_hands`.
+- A detected hand gets an id only when it is reported.
+- The camera thread hands the model thread a `PreparedFrame` (an image and where the frame lies in
+  it); a kind needing more changes that struct.
+- MediaPipe's test images and expected landmarks are not ours to publish: kept in
+  `servers/tests/fixtures/mediapipe/` (gitignored), and the end-to-end test skips without them.
+- The test cue draws every hand as one path in one colour (the first hand's label), because
+  `lua_shape` is one path.
+
+Read for the spec, 2026-12-16 (MediaPipe sources on GitHub, master):
+
+- Palm detection (`palm_detection_cpu.pbtxt`): 192×192 letterboxed with zero borders, 0-1. Anchors:
+  4 layers, strides 8, 16, 16, 16, offset 0.5, fixed size, so 24×24×2 + 12×12×6 = 2016, in order
+  layer, y, x, anchor. Decode (`tensors_to_detections_calculator.cc`, `reverse_output_order`):
+  x, y, w, h and the 7 points divided by 192, plus the anchor centre; score clipped to ±100, then
+  sigmoid; threshold 0.5. NMS: weighted, IoU 0.3 (opencv_zoo uses plain `NMSBoxes`).
+- Hand landmarks (`hand_landmark_cpu.pbtxt`): 224×224, 0-1. Outputs in order: landmarks, presence,
+  handedness, world landmarks; presence threshold 0.5; handedness binary, label 0 `Left`, 1 `Right`;
+  landmarks in input pixels. Whether presence is already a probability is not in the graph
+  (opencv_zoo compares the raw value with 0.8): measure.
+- Crop from landmarks (`hand_landmarks_to_rect_calculator.cc`): built from 12 of the 21 points
+  (0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 17, 18), which the calculator selects itself; extents measured
+  in the rotated frame. Confirmed in the source (2026-12-16): the constants are "indices within the
+  partial landmarks", so though named PIP they are full-hand points 5, 9, 13 (the bases), and the
+  rotation runs from the wrist to ((5 + 13) / 2 + 9) / 2, not the plain mean of the three. Then
+  `RectTransformationCalculator`: the shift along the rotated axis by the unsquared height, then
+  square on the long side, then the scale. Its min/max start from `numeric_limits<float>::min()`,
+  which is positive; a port starts from `lowest()`.
+- Tracking (`hand_landmark_tracking_cpu.pbtxt`, `association_calculator.h`): rects from palm
+  detections go in first and rects from the last landmarks after; on IoU > 0.5 (axis-aligned,
+  rotation ignored) the later one replaces the earlier, so a tracked hand wins over a detection.
+- Known answers: MediaPipe's tests run `thumb_up.jpg` and `pointing_up.jpg`
+  (`storage.googleapis.com/mediapipe-assets/`, both fetch) and expect label `Right`, score 1, and
+  the landmarks in `thumb_up_landmarks.pbtxt` / `pointing_up_landmarks.pbtxt` within 0.03. An
+  end-to-end test can check the pipeline against them, when fetched.
+- Measured 2026-12-16 (OpenCV 5.1 from Python, rough square crops of the two test images, not the
+  pipeline's crop): the ONNX outputs keep MediaPipe's order. `Identity` is the landmarks (first
+  value ~100, input pixels), `Identity_1` the presence (0.74 and 0.999 on the hand crops, 0.001 on a
+  corner with no hand, 0.014 on black: already a probability), `Identity_2` the handedness
+  (`pointing_up` 0.9998, `Right` as MediaPipe expects; the same crop mirrored 0.004), `Identity_3`
+  the world landmarks (~0.02, metres).
 
 ## Order
 
@@ -424,6 +549,10 @@ ONNX person detector, the same network as `pose_detector.tflite`. YOLO-pose was 
   would use it. Not added until one would.
 - **z.** MediaPipe gives z relative to the hips (pose) or the wrist (hand), and separately world
   coordinates in metres. Which one `point_z` returns, or whether both are exposed, is open.
+- **Values by name** (raised 2026-12-16). The point-set getters name each value (`point_score`,
+  `instance_score`, `box`), so a new kind of value (z, visibility, MediaPipe pose's presence) is an
+  FFI change. A kind could declare the names of its values, and Lua read them by name. Cheaper to
+  settle before a colleague writes a kind against `PointSet` than after.
 - **Drawing points in GL** (a skeleton overlay, points as a texture). Out of this plan. A cue
   can draw them through whatever it draws contours with.
 - **Instance tracking and the cue snapshot.** Start / end events describe this frame against the
@@ -490,3 +619,28 @@ Chat, 2026-12-15 (R9):
 - Event names parallel to the contours' (`instance_noteOn_idx(set)`, ...): an ended list given as
   previous-frame indices needs a `prev_id` table to mean anything.
 - `box` as the lower-left corner.
+
+Chat, 2026-12-15 and 16 (R10):
+
+- Designing face mesh together with hands: twice the round before anything is seen on a camera.
+- Cropping on the camera thread from the last result's crop: a newly detected hand is cropped a
+  frame late, and crop rects cross threads.
+- The detector on every frame (opencv_zoo's demo): a crop from the palm detector each frame, looser
+  than one from the landmarks.
+- Ids by position (`InstanceIds`) for hands: two crossing hands can swap ids though each crop
+  followed its own hand.
+- opencv_zoo's crop constants (×4, then ×3 shifted 0.4): they have no version from landmarks.
+- The palm detector as a description of a box kind of its own, named by the hand's: a box kind
+  now, and a `palm` set nobody asked for. Flat prefixed keys (`detector_model`).
+- opencv_zoo's 2016-entry anchor array copied into the source.
+- One threshold for the detector and the presence: the two scores mean different things.
+- A handedness method for hands only (R2); no handedness in step 4.
+- A second class repeating `PointsModel`'s thread.
+- Keeping the `Kind` enum and the central parser, with the five places a kind touches documented:
+  every new kind edits shared files, and the parser grows every kind's fields.
+- Decoders in Lua (C++ runs the network, Lua gets the raw outputs): the model thread has no Lua
+  state, the palm decode (2016 anchors and NMS) would run every frame on the cue thread, and Lua has
+  no frame to crop. A raw-outputs kind for experiments can still come later, beside the table.
+- The table for points kinds only, the image kind later: two mechanisms in the guide until then.
+- Inverting MediaPipe's handedness (chat 2026-12-16, after measuring): its label already describes
+  the hand as it appears in the frame (R10, Lua).
