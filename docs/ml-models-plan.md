@@ -13,9 +13,9 @@ adding one) designed in chat 2026-12-15 and 16 (R10); worker spec `.claude/ml-st
 implementation decisions approved in chat 2026-12-16; built 2026-12-16 (the table of kinds,
 `PointsKind`, `models/mediapipe_hand.json`, `analysis:instance_label`, `docs/adding-a-model.md`;
 notes as built at the end of R10), run on a camera in lua_core 2026-12-16 (tracking holds the
-hand; left/right reversed by the camera's flip, so `proj/ml-dev` now mirrors the view instead, not
-yet re-checked on camera). Face mesh is next, with its own design round. Each model gets a manual
-test cue in `proj/ml-dev/`. The items under Open were not
+hand; left/right reversed by the camera's flip, so `proj/ml-dev` now mirrors the view instead:
+left/right correct on camera 2026-12-16). Face mesh on hold (chat 2026-12-16); its design
+questions are under Open. Each model gets a manual test cue in `proj/ml-dev/`. The items under Open were not
 discussed unless they say so.
 
 ## Scope (chat, 2026-12-14)
@@ -564,6 +564,15 @@ ONNX person detector, the same network as `pose_detector.tflite`. YOLO-pose was 
 
 ## Open
 
+- **Face mesh, on hold** (chat 2026-12-16). The same two-stage shape as hands, on MediaPipe's
+  `.tflite` files (load check above). Questions for its design round, raised in chat, none decided:
+  naming 478 unnamed points (a few named, named groups, or by index); whether blendshapes (52 named
+  scores per face, not points) come with it, which is the values-by-name item below; whether z
+  comes with it (the z item below); and the detector's anchors, crop scale and rotation points,
+  to be read from MediaPipe's graph files. Of the hand geometry, `rotate`, `normalizeRadians`,
+  `weightedNms`, `uprightRotation`, `cropToFrame`, `squareIou` and `chooseHands` carry over;
+  `palmAnchors`, `decodePalms`, `rectFromPalm` and `rectFromLandmarks` are hand-specific. The
+  `.tflite` importer's NCHW input has not been through the crop path.
 - **`models/mobilenet_v3_features.onnx` (11 MB) stays committed** (chat 2026-12-15: either is
   fine, so it stays as it is). It has no source URL to fetch from (`scripts/export_mobilenet.py`
   makes it from torchvision), and its processor is C++ with no description file, which is where
